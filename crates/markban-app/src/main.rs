@@ -417,9 +417,9 @@ fn LaneGrid(view: BoardView, show_archived: bool, selected: Signal<Option<String
                                         .iter()
                                         .filter(|c| in_row(c, lane))
                                         .collect();
-                                    let base = if *muted { "lane-cell muted" } else { "lane-cell {tone}" };
+                                    let class = lane_cell_class(*muted, tone, closed);
                                     rsx! {
-                                        div { class: if closed { "{base} closed" } else { "{base}" },
+                                        div { class: "{class}",
                                             if closed {
                                                 if !here.is_empty() {
                                                     span { class: "count", "{here.len()}" }
@@ -610,5 +610,41 @@ fn icon(name: &'static str, size: u32) -> Element {
             "aria-hidden": "true",
             {shapes}
         }
+    }
+}
+
+/// The class of one lane cell: the Unsorted column stays neutral, every other cell takes the
+/// lane's tone class; a collapsed lane adds `closed`.
+fn lane_cell_class(muted: bool, tone: &str, closed: bool) -> String {
+    let base = if muted {
+        "lane-cell muted".to_string()
+    } else {
+        format!("lane-cell {tone}")
+    };
+    if closed {
+        format!("{base} closed")
+    } else {
+        base
+    }
+}
+
+#[cfg(test)]
+mod lane_cell_class_tests {
+    use super::lane_cell_class;
+
+    #[test]
+    fn a_cell_carries_its_lane_tone() {
+        assert_eq!(
+            lane_cell_class(false, "lane-c-red", false),
+            "lane-cell lane-c-red"
+        );
+        assert_eq!(
+            lane_cell_class(false, "lane-c-red", true),
+            "lane-cell lane-c-red closed"
+        );
+        assert_eq!(
+            lane_cell_class(true, "lane-c-red", false),
+            "lane-cell muted"
+        );
     }
 }

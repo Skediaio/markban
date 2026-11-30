@@ -6,6 +6,10 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Fixed
+
+- Viewer: lane cells now take their lane's colour (the class was written literally, so cells stayed neutral).
+
 ## [0.5.0] - 2026-11-30
 
 ## [0.4.0] - 2026-11-30
