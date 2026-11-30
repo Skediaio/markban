@@ -6,6 +6,8 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+## [0.7.4] - 2026-11-30
+
 ### Fixed
 
 - Viewer: a board with lanes snaps sideways to a column edge again, with a touchpad, wheel or finger as well
@@ -125,6 +127,7 @@ First release.
 - Packages: `@markban/core` (WASM), `remark-markban`, `@markban/svelte` with a Vite plugin.
 - Release binaries for Linux, macOS and Windows and a one-line install for the CLI and the agent skill.
 
+[0.7.4]: https://github.com/Skediaio/markban/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/Skediaio/markban/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/Skediaio/markban/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/Skediaio/markban/compare/v0.7.0...v0.7.1
