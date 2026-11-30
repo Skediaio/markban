@@ -3,6 +3,7 @@ name: viewer image
 on:
   push:
     branches: [main]
+    tags: ["v*"]
     paths:
       - "crates/**"
       - "Cargo.toml"
@@ -26,12 +27,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # main: latest and the commit SHA. A release tag vX.Y.Z: X.Y.Z and X.Y.
+      - name: Image tags
+        id: tags
+        run: |
+          image=ghcr.io/skediaio/markban-viewer
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+            printf 'list<<EOF\n%s:%s\n%s:%s\nEOF\n' "$image" "$version" "$image" "${version%.*}" >> "$GITHUB_OUTPUT"
+          else
+            printf 'list<<EOF\n%s:latest\n%s:%s\nEOF\n' "$image" "$image" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/build-push-action@v6
         with:
           context: .
           push: true
-          tags: |
-            ghcr.io/skediaio/markban-viewer:latest
-            ghcr.io/skediaio/markban-viewer:${{ github.sha }}
+          tags: ${{ steps.tags.outputs.list }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

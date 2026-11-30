@@ -60,8 +60,8 @@ From source instead: `cargo install --git https://github.com/Skediaio/markban ma
 
 ## Where it stands
 
-Version 0.1.0: format spec v0.1 is settled, chosen by measurement
-([`research/format-experiments`](research/format-experiments)). The code is being built. What is planned and what is done:
+Format spec v0.1 is settled, chosen by measurement ([`research/format-experiments`](research/format-experiments)).
+Releases and what changed in each: [`CHANGELOG.md`](CHANGELOG.md). What is planned and what is done:
 [`docs/roadmap.md`](docs/roadmap.md); decisions and their reasons: [`docs/decisions.md`](docs/decisions.md).
 
 - **Format spec**: [`spec/SPEC.md`](spec/SPEC.md)

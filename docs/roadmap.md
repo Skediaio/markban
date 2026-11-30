@@ -29,6 +29,8 @@ Iteration 1: agents run a board through `markban`, people watch it in a read-onl
 | 15 | Release binaries and one-line install (CLI + skill) | Done 2026-11-21 |
 | 16 | Card archive: `archived` frontmatter key, `card.archive`/`card.unarchive`, hidden by default in CLI, viewer (read-only "Show archived" toggle) and packages | Done 2026-11-22 |
 | 17 | Search: linear scan in core, `markban search` (local + remote), viewer search box, `@markban/core` API | Done 2026-11-22 |
+| 18 | Viewer restyle: new palette, light and dark | Done 2026-11-30 (v0.3.0) |
+| 19 | Release process: SemVer, `CHANGELOG.md`, `scripts/release.sh`, versioned viewer image | Done 2026-11-30 |
 
 ## Open
 

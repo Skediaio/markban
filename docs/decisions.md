@@ -4,6 +4,18 @@ Decisions taken, newest first, each with its reason. Open decisions at the botto
 
 ## Taken
 
+### 2026-11-30: Releases follow SemVer, one version, a minor per finished milestone
+
+The software has one version for all crates (the workspace version), released as the tag `vX.Y.Z` on `main`.
+Before 1.0 a minor carries features and breaking changes to the CLI, its JSON, the server API or command
+parameters; a patch carries fixes only. A finished milestone ships as a minor and a noticeable fix as a patch,
+with no fixed calendar: the project moves in milestones, so a calendar would ship empty releases or hold back
+finished ones. The board format keeps its own version (`markban:`), because a board file must say which rules
+it follows independently of the tool that wrote it. User-visible changes go under `## Unreleased` in
+`CHANGELOG.md` in the same commit; `scripts/release.sh` dates that section, bumps the version and tags, and
+the release notes on GitHub are that section. The npm packages stay private and unversioned until they are
+published. Steps: `docs/releasing.md`.
+
 ### 2026-11-22: Search is a linear scan in core, no index
 
 `markban search` reads the parsed board and scans it: card ids, titles, descriptions, column ids and names,

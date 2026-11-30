@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to markban, newest first. The software follows [Semantic Versioning](https://semver.org);
+the board format has its own version (`markban:` in `board.md`, see [`spec/SPEC.md`](spec/SPEC.md)). How a
+release is made: [`docs/releasing.md`](docs/releasing.md).
+
+## Unreleased
+
+### Changed
+
+- Viewer: new look in light and dark (follows the system setting): a navy dark theme, rounded cards with a
+  soft shadow, pill counts and badges, a search field with an icon, a brand bar with the logout button, and a
+  card dialog that shows the column as a pill next to the card id. Behaviour is unchanged.
+
+### Added
+
+- Release process: this changelog, `docs/releasing.md` and `scripts/release.sh`. The viewer image is also
+  tagged with the release version.
+- Roadmap: undecided ideas (human gates, human attention, visual labels, swimlanes, WIP limits).
+
+## [0.2.0] - 2026-11-22
+
+### Added
+
+- Card archive: the frontmatter key `archived: true`, commands `card.archive` and `card.unarchive`,
+  `markban archive|unarchive`, `markban ls --archived`, warning `W003`. Archived cards are hidden by default
+  in the CLI, the viewer ("Show archived") and the packages.
+- Search: `markban search` (local and remote), `GET …/search?q=` on the server, a search box in the viewer
+  and a search API in `@markban/core`.
+- Viewer: drag the board sideways with the mouse, glide and ease to the nearest column edge.
+- Agent skill: agents handle git for people who do not, pull before every change and resolve card conflicts.
+
+### Fixed
+
+- Viewer: GitHub-style tables and strikethrough in cards, no mid-word breaks in tables, a wider card dialog.
+
+## [0.1.0] - 2026-11-21
+
+First release.
+
+### Added
+
+- Format spec v0.1 (format B: one Markdown file per card, column and order in its frontmatter) and an example
+  board.
+- `markban-core`: lossless parse and write, `check`, commands with atomic compare-and-swap writes.
+- `markban` CLI: `ls`, `show`, sugar commands, `run`, `check`, exit codes for locked boards and partial writes.
+- `markban serve`: several boards, access per user, a command API and a log; CLI remote mode.
+- Read-only viewer (Dioxus fullstack): live refresh, card detail, syntax-highlighted code, a shared password,
+  a board synced from git, a container image.
+- Packages: `@markban/core` (WASM), `remark-markban`, `@markban/svelte` with a Vite plugin.
+- Release binaries for Linux, macOS and Windows and a one-line install for the CLI and the agent skill.
+
+[0.2.0]: https://github.com/Skediaio/markban/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/Skediaio/markban/releases/tag/v0.1.0

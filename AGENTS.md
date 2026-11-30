@@ -61,7 +61,8 @@ npm test   # only when you touched packages/ (after `npm ci && npm run build`)
 
 `cargo xtask ci` runs the full gate (fmt, clippy, tests, a release build of `markban-wasm` for
 `wasm32-unknown-unknown`, `markban check` on every example) once per finished
-piece of work, before `main` moves. Then update `docs/roadmap.md` (done with its date, what is still open).
+piece of work, before `main` moves. Then update `docs/roadmap.md` (done with its date, what is still open) and
+add user-visible changes under `## Unreleased` in `CHANGELOG.md`. Releases: `docs/releasing.md`.
 
 The JavaScript packages live in `packages/` (npm workspaces). `npm run build` compiles `markban-wasm` and runs
 `wasm-bindgen` into `packages/core`; this needs the `wasm32-unknown-unknown` target, a `wasm-bindgen` CLI of
