@@ -89,11 +89,20 @@ fn App() -> Element {
         document::Script { src: DRAG_SCROLL, defer: true }
         document::Title { "Markban" }
         main { class: "app",
-            if let Some(Ok(true)) = *login.read() {
-                a { class: "logout", href: "/logout", "Log out" }
+            div { class: "topbar",
+                div { class: "brand",
+                    span { class: "brand-mark", {icon("kanban", 16)} }
+                    span { class: "brand-name", "markban" }
+                }
+                if let Some(Ok(true)) = *login.read() {
+                    a { class: "logout", href: "/logout",
+                        {icon("log-out", 14)}
+                        "Log out"
+                    }
+                }
             }
             if let Some(message) = error() {
-                p { class: "banner error", "Cannot reach the server: {message}" }
+                {error_banner(format!("Cannot reach the server: {message}"))}
             }
             match board() {
                 Some(view) => rsx! { BoardPage { view, selected } },
@@ -138,44 +147,50 @@ fn BoardPage(view: BoardView, selected: Signal<Option<String>>) -> Element {
             if !view.description.is_empty() {
                 p { class: "description", "{view.description}" }
             }
-            div { class: "search",
-                input {
-                    class: "search-input",
-                    r#type: "search",
-                    placeholder: "Search…",
-                    "aria-label": "Search the board",
-                    value: "{query()}",
-                    oninput: move |e| query.set(e.value()),
-                    onkeydown: move |e| {
-                        if e.key() == Key::Escape {
-                            query.set(String::new());
+            div { class: "tools",
+                div { class: "search-field",
+                    {icon("search", 16)}
+                    input {
+                        class: "search-input",
+                        r#type: "search",
+                        placeholder: "Search…",
+                        "aria-label": "Search the board",
+                        value: "{query()}",
+                        oninput: move |e| query.set(e.value()),
+                        onkeydown: move |e| {
+                            if e.key() == Key::Escape {
+                                query.set(String::new());
+                            }
+                        },
+                    }
+                    if !query().is_empty() {
+                        button {
+                            class: "search-clear",
+                            "aria-label": "Clear search",
+                            onclick: move |_| query.set(String::new()),
+                            {icon("x", 14)}
                         }
-                    },
-                }
-                if !query().is_empty() {
-                    button {
-                        class: "search-clear",
-                        "aria-label": "Clear search",
-                        onclick: move |_| query.set(String::new()),
-                        "\u{d7}"
                     }
                 }
-            }
-            label { class: "archived-toggle",
-                input {
-                    r#type: "checkbox",
-                    checked: show_archived(),
-                    onchange: move |e| show_archived.set(e.checked()),
+                label { class: "archived-toggle",
+                    input {
+                        r#type: "checkbox",
+                        checked: show_archived(),
+                        onchange: move |e| show_archived.set(e.checked()),
+                    }
+                    "Show archived"
                 }
-                "Show archived"
             }
         }
         if !view.diagnostics.is_empty() {
             div { class: "banner diagnostics", role: "alert",
-                strong { "{view.diagnostics.len()} problem(s) in this board" }
-                ul {
-                    for d in view.diagnostics.iter() {
-                        li { "{d}" }
+                {icon("triangle-alert", 18)}
+                div { class: "banner-body",
+                    strong { "{view.diagnostics.len()} problem(s) in this board" }
+                    ul {
+                        for d in view.diagnostics.iter() {
+                            li { "{d}" }
+                        }
                     }
                 }
             }
@@ -199,7 +214,7 @@ fn BoardPage(view: BoardView, selected: Signal<Option<String>>) -> Element {
                 Some(Some(Ok(hits))) => rsx! {
                     SearchResultsPanel { hits: hits.clone(), view: view.clone(), selected }
                 },
-                Some(Some(Err(e))) => rsx! { p { class: "banner error", "Search failed: {e}" } },
+                Some(Some(Err(e))) => error_banner(format!("Search failed: {e}")),
                 _ => rsx! { p { class: "search-hint", "Searching…" } },
             }
         }
@@ -248,11 +263,13 @@ fn SearchResultsPanel(
                                     let id = hit.id.clone();
                                     move |_| selected.set(Some(id.clone()))
                                 },
-                                span { class: "card-id", "{hit.id}" }
-                                "{hit.title}"
-                                span { class: "hit-column", "{hit_column_name(&view, hit.column.as_deref())}" }
-                                if hit.archived {
-                                    span { class: "hit-archived", "(archived)" }
+                                span { class: "hit-title", "{hit.title}" }
+                                span { class: "hit-meta",
+                                    span { class: "card-id", "{hit.id}" }
+                                    span { class: "hit-column", "{hit_column_name(&view, hit.column.as_deref())}" }
+                                    if hit.archived {
+                                        {archived_badge()}
+                                    }
                                 }
                             }
                         }
@@ -294,7 +311,7 @@ fn Column(
                             },
                             "{card.title}"
                             if card.archived {
-                                span { class: "badge-archived", "archived" }
+                                {archived_badge()}
                             }
                         }
                     }
@@ -333,23 +350,103 @@ fn CardModal(id: String, rev: u64, selected: Signal<Option<String>>) -> Element 
                     class: "close",
                     "aria-label": "Close",
                     onclick: move |_| selected.set(None),
-                    "\u{d7}"
+                    {icon("x", 20)}
                 }
                 match &*detail.read() {
                     Some(Ok(card)) => rsx! {
                         h2 { "{card.title}" }
                         p { class: "meta",
-                            "Column: {card.column}"
+                            span { class: "meta-column",
+                                {icon("columns-3", 12)}
+                                "{card.column}"
+                            }
+                            span { class: "card-id", "{card.id}" }
                             if card.archived {
-                                span { class: "badge-archived", "archived" }
+                                {archived_badge()}
                             }
                         }
+                        hr { class: "divider" }
                         div { class: "markdown", dangerous_inner_html: "{card.html}" }
                     },
-                    Some(Err(e)) => rsx! { p { class: "banner error", "{e}" } },
+                    Some(Err(e)) => error_banner(e.to_string()),
                     None => rsx! { p { class: "loading", "Loading..." } },
                 }
             }
+        }
+    }
+}
+
+/// A red banner with a warning icon and one line of text.
+fn error_banner(message: String) -> Element {
+    rsx! {
+        p { class: "banner error",
+            {icon("triangle-alert", 18)}
+            span { "{message}" }
+        }
+    }
+}
+
+/// The "archived" pill shown on archived cards.
+fn archived_badge() -> Element {
+    rsx! {
+        span { class: "badge-archived",
+            {icon("archive", 12)}
+            "archived"
+        }
+    }
+}
+
+/// An inline Lucide icon; an unknown name renders nothing.
+fn icon(name: &'static str, size: u32) -> Element {
+    let shapes = match name {
+        "kanban" => rsx! {
+            path { d: "M6 5v11" }
+            path { d: "M12 5v6" }
+            path { d: "M18 5v14" }
+        },
+        "log-out" => rsx! {
+            path { d: "m16 17 5-5-5-5" }
+            path { d: "M21 12H9" }
+            path { d: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" }
+        },
+        "search" => rsx! {
+            path { d: "m21 21-4.34-4.34" }
+            circle { cx: "11", cy: "11", r: "8" }
+        },
+        "x" => rsx! {
+            path { d: "M18 6 6 18" }
+            path { d: "m6 6 12 12" }
+        },
+        "triangle-alert" => rsx! {
+            path { d: "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" }
+            path { d: "M12 9v4" }
+            path { d: "M12 17h.01" }
+        },
+        "archive" => rsx! {
+            rect { width: "20", height: "5", x: "2", y: "3", rx: "1" }
+            path { d: "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" }
+            path { d: "M10 12h4" }
+        },
+        "columns-3" => rsx! {
+            rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }
+            path { d: "M9 3v18" }
+            path { d: "M15 3v18" }
+        },
+        _ => return VNode::empty(),
+    };
+    rsx! {
+        svg {
+            class: "icon",
+            width: "{size}",
+            height: "{size}",
+            view_box: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            stroke_width: "2",
+            stroke_linecap: "round",
+            stroke_linejoin: "round",
+            "aria-hidden": "true",
+            {shapes}
         }
     }
 }
