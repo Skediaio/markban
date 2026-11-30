@@ -92,6 +92,31 @@
     };
     glide = requestAnimationFrame(step);
   };
+  // "Show less" shrinks a long cell; keep its button where it was on screen (and focused) instead of
+  // leaving the board scrolled to where the cell's end used to be.
+  document.addEventListener(
+    "click",
+    (e) => {
+      const btn = e.target.closest && e.target.closest(".cell-more");
+      if (!btn || btn.getAttribute("aria-expanded") !== "true") return;
+      const columns = btn.closest(".columns");
+      const cell = btn.closest(".lane-cell");
+      if (!columns || !cell) return;
+      const before = btn.getBoundingClientRect().top;
+      const settle = (tries) => {
+        const now = btn.isConnected ? btn : cell.querySelector(".cell-more");
+        if (!now || (now.getAttribute("aria-expanded") === "true" && tries > 0)) {
+          if (tries > 0) requestAnimationFrame(() => settle(tries - 1));
+          return;
+        }
+        columns.scrollTop += now.getBoundingClientRect().top - before;
+        now.focus({ preventScroll: true });
+      };
+      requestAnimationFrame(() => settle(10));
+    },
+    true,
+  );
+
   document.addEventListener("pointerup", end);
   document.addEventListener("pointercancel", end);
   document.addEventListener("wheel", stopGlide, { passive: true });

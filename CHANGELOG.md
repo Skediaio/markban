@@ -6,6 +6,11 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Fixed
+
+- Viewer: "Show less" keeps its button where it was on screen, and focused, instead of leaving the board
+  scrolled to where the long cell used to end.
+
 ## [0.7.4] - 2026-11-30
 
 ### Fixed
