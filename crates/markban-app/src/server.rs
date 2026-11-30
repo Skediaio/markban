@@ -1,6 +1,6 @@
 //! Server side: board loading, markdown rendering, file watching and the revision counter.
 
-use crate::api::{CardDetail, HistoryCommit, Revs};
+use crate::api::{CardDetail, DocDetail, HistoryCommit, Revs, slug};
 use dioxus::server::axum::extract::Request;
 use dioxus::server::axum::http::StatusCode;
 use dioxus::server::axum::middleware::Next;
@@ -40,34 +40,317 @@ fn is_relative_url(url: &str) -> bool {
 ///
 /// Images with a remote `src` are dropped (a remote image leaks the viewer's address). Task-list
 /// items become disabled checkboxes; any `<input>` is forced to a disabled checkbox.
+#[cfg(test)]
 #[must_use]
-pub fn render_markdown(markdown: &str) -> String {
+fn render_markdown(markdown: &str) -> String {
+    render(markdown, None)
+}
+
+/// What a link to a card of the board shows as: a chip with the card's title and column.
+struct CardInfo {
+    title: String,
+    /// The column's name; `None` for a card in no column of the board ("Unsorted").
+    column_name: Option<String>,
+    /// The resolved colour of the card's lane; `None` without a valid lane.
+    lane_color: Option<String>,
+}
+
+/// The cards and docs of a board that links can point at, built once per render.
+pub struct LinkIndex {
+    cards: std::collections::BTreeMap<String, CardInfo>,
+    /// Doc id to title.
+    docs: std::collections::BTreeMap<String, String>,
+}
+
+impl LinkIndex {
+    /// Indexes every card (archived ones too) and every doc of `board`.
+    #[must_use]
+    pub fn new(board: &Board) -> Self {
+        let board_view = view_with_archived(board);
+        let mut cards = std::collections::BTreeMap::new();
+        let in_columns = board_view
+            .columns
+            .iter()
+            .flat_map(|c| c.cards.iter().map(move |card| (Some(c.name.clone()), card)));
+        let unsorted = board_view.unsorted.iter().map(|card| (None, card));
+        for (column_name, card) in in_columns.chain(unsorted) {
+            let lane_color = card.lane.as_deref().and_then(|id| {
+                board_view
+                    .lanes
+                    .iter()
+                    .find(|l| l.id == id)
+                    .map(|l| l.color.clone())
+            });
+            cards.insert(
+                card.id.clone(),
+                CardInfo {
+                    title: card.title.clone(),
+                    column_name,
+                    lane_color,
+                },
+            );
+        }
+        let docs = board_view
+            .docs
+            .into_iter()
+            .map(|d| (d.id, d.title))
+            .collect();
+        Self { cards, docs }
+    }
+}
+
+/// How one Markdown file's links are rewritten: the index to resolve against, the directory the
+/// file lives in (`cards` or `docs`), and whether headings get anchor ids.
+struct LinkCtx<'a> {
+    index: &'a LinkIndex,
+    dir: &'static str,
+    heading_ids: bool,
+}
+
+/// [`render_markdown`] for a file in `dir` (`cards` or `docs`) of a board: links to cards become
+/// chips with the card's title and column (or a "missing card" chip), links to docs carry the
+/// doc id (a "missing doc" chip when it does not exist), and `#fragment` links carry the
+/// fragment. The viewer's script turns the `data-mb` attributes into navigation. With
+/// `heading_ids`, headings get `h-<slug>` ids that fragments point at.
+#[must_use]
+pub fn render_with_links(
+    markdown: &str,
+    index: &LinkIndex,
+    dir: &'static str,
+    heading_ids: bool,
+) -> String {
+    render(
+        markdown,
+        Some(LinkCtx {
+            index,
+            dir,
+            heading_ids,
+        }),
+    )
+}
+
+/// Escapes `text` for use in HTML text and double-quoted attributes.
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Gives every heading an id `h-<slug>`, numbered (`-1`, `-2`) when the slug repeats; a heading
+/// without letters or digits gets none.
+fn add_heading_ids(events: Vec<pulldown_cmark::Event<'_>>) -> Vec<pulldown_cmark::Event<'_>> {
+    use pulldown_cmark::{Event, Tag, TagEnd};
+    let mut out = Vec::with_capacity(events.len());
+    let mut used: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut iter = events.into_iter();
+    while let Some(event) = iter.next() {
+        let Event::Start(Tag::Heading {
+            level,
+            id,
+            classes,
+            attrs,
+        }) = event
+        else {
+            out.push(event);
+            continue;
+        };
+        let mut inner = Vec::new();
+        let mut text = String::new();
+        for next in iter.by_ref() {
+            let end = matches!(next, Event::End(TagEnd::Heading(_)));
+            if let Event::Text(t) | Event::Code(t) = &next {
+                text.push_str(t);
+            }
+            inner.push(next);
+            if end {
+                break;
+            }
+        }
+        let base = slug(&text);
+        let id = if base.is_empty() {
+            id
+        } else {
+            let mut unique = base.clone();
+            let mut n = 0_usize;
+            while !used.insert(unique.clone()) {
+                n += 1;
+                unique = format!("{base}-{n}");
+            }
+            Some(format!("h-{unique}").into())
+        };
+        out.push(Event::Start(Tag::Heading {
+            level,
+            id,
+            classes,
+            attrs,
+        }));
+        out.extend(inner);
+    }
+    out
+}
+
+/// What to do with one Markdown link.
+enum LinkAction {
+    /// Leave it as written.
+    Keep,
+    /// Replace the opening tag with this HTML; the link text and `</a>` stay.
+    Open(String),
+    /// Replace the whole link, text included, with this HTML.
+    Replace(String),
+}
+
+fn missing_chip(what: &str, id: &str) -> LinkAction {
+    LinkAction::Replace(format!(
+        "<span class=\"mb-chip mb-missing\">missing {what}: {}</span>",
+        escape_html(id)
+    ))
+}
+
+fn card_chip(id: &str, info: &CardInfo) -> LinkAction {
+    let color = info.lane_color.as_deref().unwrap_or("slate");
+    LinkAction::Replace(format!(
+        "<a href=\"#card={id}\" data-mb=\"card\" data-id=\"{id}\" class=\"mb-chip lane-c-{color}\">\
+         <span class=\"mb-dot\"></span><span class=\"mb-title\">{title}</span>\
+         <span class=\"mb-sep\">\u{b7}</span><span class=\"mb-col\">{column}</span></a>",
+        id = escape_html(id),
+        color = escape_html(color),
+        title = escape_html(&info.title),
+        column = escape_html(info.column_name.as_deref().unwrap_or("Unsorted")),
+    ))
+}
+
+fn link_action(dest: &str, ctx: &LinkCtx<'_>) -> LinkAction {
+    let (path, fragment) = match dest.split_once('#') {
+        Some((path, fragment)) => (path, slug(fragment)),
+        None => (dest, String::new()),
+    };
+    if path.is_empty() {
+        return if fragment.is_empty() {
+            LinkAction::Keep
+        } else {
+            LinkAction::Open(format!(
+                "<a href=\"#\" data-mb=\"frag\" data-frag=\"{}\">",
+                escape_html(&fragment)
+            ))
+        };
+    }
+    match markban_core::links::resolve(ctx.dir, path) {
+        None => LinkAction::Keep,
+        Some((markban_core::links::RefKind::Card, id)) => match ctx.index.cards.get(&id) {
+            Some(info) => card_chip(&id, info),
+            None => missing_chip("card", &id),
+        },
+        Some((markban_core::links::RefKind::Doc, id)) => {
+            if ctx.index.docs.contains_key(&id) {
+                LinkAction::Open(format!(
+                    "<a href=\"#doc={id}\" data-mb=\"doc\" data-id=\"{id}\" data-frag=\"{}\">",
+                    escape_html(&fragment),
+                    id = escape_html(&id),
+                ))
+            } else {
+                missing_chip("doc", &id)
+            }
+        }
+    }
+}
+
+/// Rewrites the links of an event stream (see [`render_with_links`]).
+fn rewrite_links<'a>(
+    events: Vec<pulldown_cmark::Event<'a>>,
+    ctx: &LinkCtx<'_>,
+) -> Vec<pulldown_cmark::Event<'a>> {
+    use pulldown_cmark::{Event, Tag, TagEnd};
+    let mut out = Vec::with_capacity(events.len());
+    let mut iter = events.into_iter();
+    while let Some(event) = iter.next() {
+        let Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            title,
+            id,
+        }) = event
+        else {
+            out.push(event);
+            continue;
+        };
+        match link_action(&dest_url, ctx) {
+            LinkAction::Keep => out.push(Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                title,
+                id,
+            })),
+            LinkAction::Open(html) => out.push(Event::InlineHtml(html.into())),
+            LinkAction::Replace(html) => {
+                for next in iter.by_ref() {
+                    if matches!(next, Event::End(TagEnd::Link)) {
+                        break;
+                    }
+                }
+                out.push(Event::InlineHtml(html.into()));
+            }
+        }
+    }
+    out
+}
+
+fn render(markdown: &str, links: Option<LinkCtx<'_>>) -> String {
     let mut html = String::new();
     let options = pulldown_cmark::Options::ENABLE_TASKLISTS
         | pulldown_cmark::Options::ENABLE_TABLES
         | pulldown_cmark::Options::ENABLE_STRIKETHROUGH;
     let parser = pulldown_cmark::Parser::new_ext(markdown, options);
-    pulldown_cmark::html::push_html(&mut html, HighlightFences::new(parser));
+    match links {
+        Some(ctx) => {
+            let mut events: Vec<_> = parser.collect();
+            if ctx.heading_ids {
+                events = add_heading_ids(events);
+            }
+            let events = rewrite_links(events, &ctx);
+            pulldown_cmark::html::push_html(&mut html, HighlightFences::new(events.into_iter()));
+        }
+        None => pulldown_cmark::html::push_html(&mut html, HighlightFences::new(parser)),
+    }
     let mut sanitizer = ammonia::Builder::default();
     sanitizer
         .add_tags(["input"])
         .add_tag_attributes("input", ["checked"])
         .add_tag_attributes("span", ["class"])
         .add_tag_attributes("code", ["class"])
+        .add_tag_attributes("a", ["class", "data-mb", "data-id", "data-frag"])
+        .add_tag_attributes("h1", ["id"])
+        .add_tag_attributes("h2", ["id"])
+        .add_tag_attributes("h3", ["id"])
+        .add_tag_attributes("h4", ["id"])
+        .add_tag_attributes("h5", ["id"])
+        .add_tag_attributes("h6", ["id"])
         .set_tag_attribute_value("input", "type", "checkbox")
         .set_tag_attribute_value("input", "disabled", "")
         .attribute_filter(|element, attribute, value| {
             if element == "img" && attribute == "src" && !is_relative_url(value) {
                 None
+            } else if attribute == "id" {
+                // Only the heading anchors this module makes; any other id could clobber the page.
+                value.starts_with("h-").then(|| value.into())
             } else if attribute == "class" {
-                let prefix = match element {
-                    "span" => "hl-",
-                    "code" => "language-",
+                let prefixes: &[&str] = match element {
+                    "span" => &["hl-", "mb-"],
+                    "code" => &["language-"],
+                    "a" => &["mb-", "lane-c-"],
                     _ => return None,
                 };
                 let kept: Vec<&str> = value
                     .split_whitespace()
-                    .filter(|token| token.starts_with(prefix))
+                    .filter(|token| prefixes.iter().any(|p| token.starts_with(p)))
                     .collect();
                 (!kept.is_empty()).then(|| kept.join(" ").into())
             } else {
@@ -175,9 +458,13 @@ impl<'a, I: Iterator<Item = pulldown_cmark::Event<'a>>> Iterator for HighlightFe
 
 type BoardDebouncer = Debouncer<notify::RecommendedWatcher, RecommendedCache>;
 
-/// Watches a board directory and bumps a revision on every change to `board.md` or `cards/*.md`.
+/// The directories next to `board.md` that hold board files.
+const WATCHED_DIRS: [&str; 2] = ["cards", "docs"];
+
+/// Watches a board directory and bumps a revision on every change to `board.md`, `cards/*.md` or
+/// `docs/*.md`.
 ///
-/// Only the board directory and `cards/` are watched, both non-recursively: a board may live at
+/// Only the board directory, `cards/` and `docs/` are watched, both non-recursively: a board may live at
 /// a repository root next to `.git/` and `target/`, which must not cost watches or churn.
 pub struct Watcher {
     debouncer: Arc<Mutex<BoardDebouncer>>,
@@ -195,19 +482,21 @@ impl Watcher {
         let (tx, rx) = watch::channel(1_u64);
         let tx = Arc::new(tx);
         let root = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-        let (cards_tx, cards_rx) = std::sync::mpsc::channel::<()>();
+        let (dirs_tx, dirs_rx) = std::sync::mpsc::channel::<&'static str>();
         let handler = {
             let root = root.clone();
             let tx = Arc::clone(&tx);
             move |result: DebounceEventResult| {
-                let cards = root.join("cards");
                 let relevant = match &result {
                     Ok(events) => {
-                        if events
-                            .iter()
-                            .any(|e| e.kind.is_create() && e.paths.contains(&cards))
-                        {
-                            let _ = cards_tx.send(());
+                        for name in WATCHED_DIRS {
+                            let dir = root.join(name);
+                            if events
+                                .iter()
+                                .any(|e| e.kind.is_create() && e.paths.contains(&dir))
+                            {
+                                let _ = dirs_tx.send(name);
+                            }
                         }
                         events.iter().any(|event| {
                             !event.kind.is_access()
@@ -232,8 +521,8 @@ impl Watcher {
             root,
             tx,
         };
-        watcher.ensure_cards();
-        // A `cards/` that appears after the start is watched as soon as its create event arrives.
+        watcher.ensure_dirs();
+        // A `cards/` or `docs/` that appears after the start is watched as soon as its create event arrives.
         // The thread holds only a weak reference, so dropping the watcher stops everything.
         let debouncer = Arc::downgrade(&watcher.debouncer);
         let (watched, root, tx) = (
@@ -242,19 +531,22 @@ impl Watcher {
             Arc::clone(&watcher.tx),
         );
         std::thread::spawn(move || {
-            while cards_rx.recv().is_ok() {
+            while let Ok(name) = dirs_rx.recv() {
                 let Some(debouncer) = debouncer.upgrade() else {
                     break;
                 };
-                add_cards_watch(&debouncer, &watched, &root, &tx);
+                add_dir_watch(&debouncer, &watched, &root, &tx, name);
             }
         });
         Ok((watcher, rx))
     }
 
-    /// Adds the `cards/` watch when it is missing and the directory exists. Cheap to call often.
-    pub fn ensure_cards(&self) {
-        add_cards_watch(&self.debouncer, &self.watched, &self.root, &self.tx);
+    /// Adds the `cards/` and `docs/` watches when they are missing and the directories exist.
+    /// Cheap to call often.
+    pub fn ensure_dirs(&self) {
+        for name in WATCHED_DIRS {
+            add_dir_watch(&self.debouncer, &self.watched, &self.root, &self.tx, name);
+        }
     }
 
     /// The directories currently watched (all non-recursively).
@@ -265,15 +557,16 @@ impl Watcher {
     }
 }
 
-/// Watches `<root>/cards` non-recursively unless it already is, then bumps the revision: files
+/// Watches `<root>/<name>` non-recursively unless it already is, then bumps the revision: files
 /// written before the watch existed would otherwise go unseen.
-fn add_cards_watch(
+fn add_dir_watch(
     debouncer: &Mutex<BoardDebouncer>,
     watched: &Mutex<Vec<PathBuf>>,
     root: &Path,
     tx: &watch::Sender<u64>,
+    name: &str,
 ) {
-    let cards = root.join("cards");
+    let cards = root.join(name);
     let (Ok(mut watched), Ok(mut debouncer)) = (watched.lock(), debouncer.lock()) else {
         return;
     };
@@ -286,16 +579,18 @@ fn add_cards_watch(
     }
 }
 
-/// Whether a changed path belongs to the board: `board.md`, `cards/` or `cards/<name>.md`.
+/// Whether a changed path belongs to the board: `board.md`, `cards/` or `docs/`, or a `.md` file
+/// directly in `cards/` or `docs/`.
 fn is_board_path(root: &Path, path: &Path) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
         return false;
     };
     let mut parts = relative.components().map(|c| c.as_os_str());
     match (parts.next(), parts.next(), parts.next()) {
-        (Some(first), None, _) => first == "board.md" || first == "cards",
+        (Some(first), None, _) => first == "board.md" || first == "cards" || first == "docs",
         (Some(first), Some(name), None) => {
-            first == "cards" && Path::new(name).extension().is_some_and(|e| e == "md")
+            (first == "cards" || first == "docs")
+                && Path::new(name).extension().is_some_and(|e| e == "md")
         }
         _ => false,
     }
@@ -406,8 +701,8 @@ pub fn state() -> Result<&'static State, String> {
         let (watcher, rx) = Watcher::start(&dir)?;
         Ok(State { dir, rx, watcher })
     })?;
-    // A `cards/` that was missing at the start is picked up on the next request.
-    state.watcher.ensure_cards();
+    // A `cards/` or `docs/` that was missing at the start is picked up on the next request.
+    state.watcher.ensure_dirs();
     Ok(state)
 }
 
@@ -420,6 +715,8 @@ fn failed_view(message: String) -> BoardView {
         lanes: Vec::new(),
         unsorted: Vec::new(),
         archived: Vec::new(),
+        docs: Vec::new(),
+        key_docs: Vec::new(),
         diagnostics: vec![Diagnostic::new(Code::E001, ".", None, message)],
     }
 }
@@ -527,10 +824,29 @@ pub fn load_card(dir: &Path, id: &str) -> Result<CardDetail, String> {
         column,
         lane_color: lane.as_ref().map(|(_, color)| color.clone()),
         lane: lane.map(|(name, _)| name),
-        html: render_markdown(&card.body),
+        html: render_with_links(&card.body, &LinkIndex::new(&board), "cards", false),
         archived: card.is_archived(),
         labels,
         for_lane: lane_info(&text("for")),
+        referenced_in: markban_core::view::card(&board, id)
+            .map(|c| c.referenced_in)
+            .unwrap_or_default(),
+    })
+}
+
+/// Loads one doc of the board in `dir` with its body rendered to sanitised HTML.
+///
+/// # Errors
+/// A message when the board or the doc cannot be read.
+pub fn load_doc(dir: &Path, id: &str) -> Result<DocDetail, String> {
+    let (board, _) = markban_core::fs::load(dir).map_err(|e| e.to_string())?;
+    let board = board.ok_or_else(|| "board.md is missing or unusable".to_string())?;
+    let doc =
+        markban_core::view::doc(&board, id).ok_or_else(|| format!("no doc with id '{id}'"))?;
+    Ok(DocDetail {
+        id: doc.id,
+        title: doc.title,
+        html: render_with_links(&doc.body, &LinkIndex::new(&board), "docs", true),
     })
 }
 
@@ -550,6 +866,7 @@ pub fn load_search(dir: &Path, query: &str) -> Result<SearchResults, String> {
             .map(|()| SearchResults {
                 cards: Vec::new(),
                 columns: Vec::new(),
+                docs: Vec::new(),
                 board: false,
             })
             .map_err(|e| e.to_string()),
@@ -589,6 +906,12 @@ impl State {
         load_card(&self.dir, id)
     }
 
+    /// # Errors
+    /// A message when the board or the doc cannot be read.
+    pub fn doc(&self, id: &str) -> Result<DocDetail, String> {
+        load_doc(&self.dir, id)
+    }
+
     /// Waits until the revision differs from `since` (at most 25 s), then returns it with the board.
     pub async fn wait_for_change(&self, since: u64) -> (u64, BoardView, Revs) {
         let mut rx = self.rx.clone();
@@ -616,6 +939,23 @@ impl State {
 #[allow(clippy::expect_used)] // tests may expect
 mod tests {
     use super::*;
+
+    fn heading_ids_of(md: &str) -> Vec<String> {
+        use pulldown_cmark::{Event, Parser, Tag};
+        add_heading_ids(Parser::new(md).collect())
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Start(Tag::Heading { id, .. }) => id.map(|i| i.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn heading_ids_stay_unique_when_a_suffix_collides() {
+        let ids = heading_ids_of("## A\n\n## A\n\n## A 1\n\n## A\n");
+        assert_eq!(ids, ["h-a", "h-a-1", "h-a-1-1", "h-a-2"]);
+    }
 
     async fn guarded_status(path: &str, host: &str) -> StatusCode {
         use dioxus::server::axum::Router;
@@ -1143,5 +1483,209 @@ mod tests {
         assert!(html.contains("<th>Lane</th>"), "{html}");
         assert!(html.contains("<td><strong>Dev</strong></td>"), "{html}");
         assert!(html.contains("<del>old</del>"), "{html}");
+    }
+
+    /// A board with a lane, a laned card, an unlaned one, an archived one and two docs.
+    fn docs_board() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, text).expect("write");
+        };
+        write(
+            "board.md",
+            "---\nmarkban: 0.1\ncolumns:\n  - id: doing\n    name: Doing\nlanes:\n  - id: dev\n    name: Dev\n    color: violet\n---\n\nSee [Rules](docs/rules.md).\n",
+        );
+        write(
+            "cards/refund.md",
+            "---\ntitle: Refund within 14 days\ncolumn: doing\nlane: dev\n---\n\nSee [rules](../docs/rules.md#Refund-Policy) and [bad](../docs/nope.md).\n",
+        );
+        write(
+            "cards/loose.md",
+            "---\ntitle: <img src=x onerror=alert(1)>\ncolumn: nowhere\n---\n",
+        );
+        write(
+            "docs/rules.md",
+            "---\ntitle: Business rules\n---\n\n## Refund Policy\n\nSee [the card](../cards/refund.md), [loose](../cards/loose.md), \
+             [gone](../cards/old-flow.md), [other](other.md#Deep-Dive) and [jump](#refund-policy).\n\n## Refund Policy\n\n[ext](https://example.com)\n",
+        );
+        write("docs/other.md", "---\n---\n\n# Other\n\n## Deep Dive\n");
+        dir
+    }
+
+    fn docs_index() -> (tempfile::TempDir, LinkIndex) {
+        let dir = docs_board();
+        let (board, _) = markban_core::fs::load(dir.path()).expect("load");
+        let index = LinkIndex::new(&board.expect("board"));
+        (dir, index)
+    }
+
+    #[test]
+    fn card_links_become_chips_with_title_column_and_lane() {
+        let (_dir, index) = docs_index();
+        let html = render_with_links("[x](../cards/refund.md)", &index, "docs", false);
+        assert!(html.contains("data-mb=\"card\""), "{html}");
+        assert!(html.contains("data-id=\"refund\""), "{html}");
+        assert!(html.contains("lane-c-violet"), "{html}");
+        assert!(html.contains("Refund within 14 days"), "{html}");
+        assert!(html.contains(">Doing<"), "{html}");
+        assert!(!html.contains(">x<"), "the link text is replaced: {html}");
+        let html = render_with_links("[x](../cards/loose.md)", &index, "docs", false);
+        assert!(html.contains("lane-c-slate"), "{html}");
+        assert!(html.contains(">Unsorted<"), "{html}");
+    }
+
+    #[test]
+    fn card_titles_in_chips_are_escaped() {
+        let (_dir, index) = docs_index();
+        let html = render_with_links("[x](../cards/loose.md)", &index, "docs", false);
+        assert!(!html.contains("<img"), "{html}");
+        assert!(html.contains("&lt;img"), "{html}");
+        assert!(!html.contains("onerror=\""), "{html}");
+    }
+
+    #[test]
+    fn links_to_missing_targets_become_warn_chips() {
+        let (_dir, index) = docs_index();
+        let html = render_with_links("[x](../cards/old-flow.md)", &index, "docs", false);
+        assert!(html.contains("mb-missing"), "{html}");
+        assert!(html.contains("missing card: old-flow"), "{html}");
+        assert!(!html.contains("<a "), "{html}");
+        let html = render_with_links("[x](nope.md)", &index, "docs", false);
+        assert!(html.contains("missing doc: nope"), "{html}");
+        // A hostile id stays inert text.
+        let html = render_with_links("[x](../cards/a\"b'c.md)", &index, "docs", false);
+        assert!(html.contains("missing card: a\"b'c"), "{html}");
+    }
+
+    #[test]
+    fn doc_links_keep_their_text_and_carry_id_and_fragment() {
+        let (_dir, index) = docs_index();
+        let html = render_with_links("[other](other.md#Deep-Dive)", &index, "docs", false);
+        assert!(html.contains("data-mb=\"doc\""), "{html}");
+        assert!(html.contains("data-id=\"other\""), "{html}");
+        assert!(html.contains("data-frag=\"deep-dive\""), "{html}");
+        assert!(html.contains(">other</a>"), "{html}");
+        // From a card the same doc is one directory up.
+        let html = render_with_links("[o](../docs/other.md)", &index, "cards", false);
+        assert!(html.contains("data-id=\"other\""), "{html}");
+        let html = render_with_links("[o](#Refund-Policy)", &index, "docs", false);
+        assert!(html.contains("data-mb=\"frag\""), "{html}");
+        assert!(html.contains("data-frag=\"refund-policy\""), "{html}");
+    }
+
+    #[test]
+    fn other_links_stay_as_written_and_javascript_stays_stripped() {
+        let (_dir, index) = docs_index();
+        let html = render_with_links(
+            "[a](https://example.com) [b](javascript:alert(1)) [c](notes/x.md)",
+            &index,
+            "docs",
+            false,
+        );
+        assert!(html.contains("href=\"https://example.com\""), "{html}");
+        assert!(!html.contains("javascript"), "{html}");
+        assert!(html.contains("href=\"notes/x.md\""), "{html}");
+        assert!(!html.contains("data-mb"), "{html}");
+    }
+
+    #[test]
+    fn raw_html_cannot_forge_ids_or_foreign_classes() {
+        let (_dir, index) = docs_index();
+        let html = render_with_links(
+            "<h2 id=\"app\">a</h2><a class=\"evil mb-chip\" href=\"x\">b</a>",
+            &index,
+            "docs",
+            true,
+        );
+        assert!(!html.contains("id=\"app\""), "{html}");
+        assert!(!html.contains("evil"), "{html}");
+        assert!(html.contains("class=\"mb-chip\""), "{html}");
+    }
+
+    #[test]
+    fn headings_get_unique_anchor_ids_only_when_asked() {
+        let (_dir, index) = docs_index();
+        let md = "## Refund Policy\n\n## Refund Policy\n\n### Q&A: why?\n";
+        let html = render_with_links(md, &index, "docs", true);
+        assert!(html.contains("id=\"h-refund-policy\""), "{html}");
+        assert!(html.contains("id=\"h-refund-policy-1\""), "{html}");
+        assert!(html.contains("id=\"h-qa-why\""), "{html}");
+        let html = render_with_links(md, &index, "cards", false);
+        assert!(!html.contains("id="), "{html}");
+        assert!(!render_markdown(md).contains("id="));
+    }
+
+    #[test]
+    fn load_doc_renders_the_body_with_chips_and_anchors() {
+        let dir = docs_board();
+        let doc = load_doc(dir.path(), "rules").expect("doc");
+        assert_eq!(doc.id, "rules");
+        assert_eq!(doc.title, "Business rules");
+        assert!(doc.html.contains("id=\"h-refund-policy\""), "{}", doc.html);
+        assert!(doc.html.contains("Refund within 14 days"), "{}", doc.html);
+        assert!(doc.html.contains("missing card: old-flow"), "{}", doc.html);
+        assert!(doc.html.contains("data-frag=\"deep-dive\""), "{}", doc.html);
+        let err = load_doc(dir.path(), "nope").expect_err("unknown doc");
+        assert!(err.contains("no doc with id 'nope'"), "{err}");
+    }
+
+    #[test]
+    fn load_card_links_docs_and_lists_where_it_is_referenced() {
+        let dir = docs_board();
+        let card = load_card(dir.path(), "refund").expect("card");
+        assert!(card.html.contains("data-mb=\"doc\""), "{}", card.html);
+        assert!(card.html.contains("missing doc: nope"), "{}", card.html);
+        assert_eq!(card.referenced_in.len(), 1, "{:?}", card.referenced_in);
+        let back = card.referenced_in.first().expect("backlink");
+        assert_eq!(
+            (back.id.as_str(), back.title.as_str()),
+            ("rules", "Business rules")
+        );
+        assert_eq!(back.heading.as_deref(), Some("Refund Policy"));
+    }
+
+    #[test]
+    fn docs_files_count_as_board_paths() {
+        let root = Path::new("/b");
+        for yes in ["/b/docs", "/b/docs/a.md"] {
+            assert!(is_board_path(root, Path::new(yes)), "{yes}");
+        }
+        for no in ["/b/docs/a.txt", "/b/docs/sub/a.md"] {
+            assert!(!is_board_path(root, Path::new(no)), "{no}");
+        }
+    }
+
+    #[tokio::test]
+    async fn doc_change_bumps_revision_and_a_new_docs_dir_is_watched() {
+        let dir = docs_board();
+        let (watcher, mut rx) = Watcher::start(dir.path()).expect("watcher");
+        let root = dir.path().canonicalize().expect("root");
+        assert!(watcher.watched().contains(&root.join("docs")));
+        let before = *rx.borrow();
+        std::fs::write(dir.path().join("docs/other.md"), "---\n---\n\nEdited\n").expect("edit");
+        tokio::time::timeout(Duration::from_secs(5), rx.wait_for(|rev| *rev != before))
+            .await
+            .expect("a doc edit bumps the revision")
+            .expect("sender alive");
+
+        let bare = tempfile::tempdir().expect("tempdir");
+        std::fs::write(bare.path().join("board.md"), "---\nmarkban: 0.1\n---\n").expect("board");
+        let (_watcher, mut rx) = Watcher::start(bare.path()).expect("watcher");
+        let before = *rx.borrow();
+        std::fs::create_dir(bare.path().join("docs")).expect("docs");
+        std::fs::write(bare.path().join("docs/a.md"), "---\n---\n\nA\n").expect("doc");
+        tokio::time::timeout(Duration::from_secs(5), rx.wait_for(|rev| *rev != before))
+            .await
+            .expect("docs/ appearing bumps the revision")
+            .expect("sender alive");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        let settled = *rx.borrow();
+        std::fs::write(bare.path().join("docs/a.md"), "---\n---\n\nB\n").expect("edit");
+        tokio::time::timeout(Duration::from_secs(5), rx.wait_for(|rev| *rev != settled))
+            .await
+            .expect("an edit in the new docs/ is seen")
+            .expect("sender alive");
     }
 }

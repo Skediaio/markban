@@ -4,6 +4,22 @@ Decisions taken, newest first, each with its reason. Open decisions at the botto
 
 ## Taken
 
+### 2026-11-30: Docs are `docs/<id>.md` files, linked with plain relative Markdown links
+
+Product scope, business rules and working agreements need a home inside the board: before, they lived in
+chat, in archived card descriptions or in repo files next to the board, where agents did not find them.
+
+- **One file per doc in an optional `docs/`**, the same shape as a card (frontmatter `title`, optional `order`,
+  free Markdown body), so the parser, the lossless writer, `order` positions and the one-file-per-change rule
+  carry over. No fixed kinds: "scope" or "rules" are just docs.
+- **References are ordinary relative links** (`../cards/<id>.md`, `../docs/<id>.md#heading`), not a new
+  syntax, so they work on a git host and in any editor. Broken links are a warning (`W007`), never an error: a
+  doc never makes a board invalid, and older tools keep `docs/` untouched. The format stays 0.1.
+- **Key docs and "Referenced in" are derived on read**, never stored (the files are the truth). The body of
+  `board.md` names the key docs by linking to them, which also makes it the agent's starting point.
+- **The UI was settled first as a FigCraft mock-up** (Board | Docs switch, key-doc pills, docs list and page with
+  card chips, "Referenced in" in the card dialog, doc hits in search, phone list and page).
+
 ### 2026-11-30: Cards are work; board and lane rules are a `rules:` list in board.md
 
 An agent that split a design card into build cards left the design card behind with only rules in it and no open

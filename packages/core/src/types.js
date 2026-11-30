@@ -5,16 +5,19 @@
 
 /**
  * One file of a board, with its UTF-8 text. `path` is relative to the board directory with `/`
- * separators: `board.md` or `cards/<id>.md`. Below `cards/`, a path with a further `/` (such as
- * `cards/sub/` or `cards/sub/x.md`) stands for a subdirectory, which is reported as not a card.
+ * separators: `board.md`, `cards/<id>.md` or `docs/<id>.md`. Below `cards/` or `docs/`, a path with a further
+ * `/` (such as `cards/sub/` or `cards/sub/x.md`) stands for a subdirectory, which is reported as
+ * not a card or doc.
  * @typedef {object} BoardFile
  * @property {string} path
  * @property {string} content
+ * @property {boolean} [unreadable] The file exists but could not be loaded (a link, unreadable or
+ *   not UTF-8): its name stays taken for new ids and links to it are not broken; `content` is ignored.
  */
 
 /**
  * @typedef {object} Diagnostic
- * @property {'E001'|'E002'|'E003'|'E004'|'E005'|'E006'|'E007'|'E008'|'E009'|'W001'|'W002'} code
+ * @property {'E001'|'E002'|'E003'|'E004'|'E005'|'E006'|'E007'|'E008'|'E009'|'W001'|'W002'|'W007'|'W008'} code
  * @property {'error'|'warning'} severity
  * @property {string} file Relative to the board directory.
  * @property {number|null} line 1-based, or null.
@@ -43,7 +46,47 @@
  * @property {ColumnView[]} columns
  * @property {CardSummary[]} unsorted Cards whose column is missing or unknown, sorted by id.
  * @property {CardSummary[]} archived Archived cards, sorted by id; never in `columns` or `unsorted`.
+ * @property {DocSummary[]} [docs] The docs, in docs-list order; absent or empty without docs.
+ * @property {string[]} [key_docs] Ids of the docs `board.md` links to, in order of first appearance.
  * @property {Diagnostic[]} diagnostics
+ */
+
+/**
+ * A doc in the docs list.
+ * @typedef {object} DocSummary
+ * @property {string} id
+ * @property {string} title The doc's title, its id when it has none.
+ * @property {string} excerpt First body line that is no heading, cut to 140 characters; may be empty.
+ */
+
+/**
+ * A card or doc that links to the card or doc shown.
+ * @typedef {object} Backlink
+ * @property {'card'|'doc'} source_kind
+ * @property {string} id
+ * @property {string} title
+ * @property {string} [heading] Nearest heading above the link in the source.
+ */
+
+/**
+ * A link from a doc to a card or another doc.
+ * @typedef {object} Reference
+ * @property {'card'|'doc'} target_kind
+ * @property {string} id
+ * @property {string} [fragment] The `#fragment` of the link.
+ * @property {boolean} exists Whether the target exists (an archived card does).
+ * @property {string} [title] The target's title; absent when it does not exist.
+ */
+
+/**
+ * What `markban doc <id> --json` prints.
+ * @typedef {object} DocDetail
+ * @property {string} id
+ * @property {string} title
+ * @property {string} body Markdown after the frontmatter.
+ * @property {string} sha256 Pass as `doc.edit`'s `if_unchanged`.
+ * @property {Reference[]} references What the doc links to, in order of first appearance.
+ * @property {Backlink[]} referenced_in Docs, then cards, that link to this doc.
  */
 
 /**
@@ -54,6 +97,7 @@
  * @property {string|null} column
  * @property {string} description Markdown after the frontmatter.
  * @property {boolean} [archived] Present, and `true`, only when the card is archived.
+ * @property {Backlink[]} [referenced_in] Docs, then cards, that link to this card; absent when none.
  */
 
 /**
@@ -83,11 +127,21 @@
  */
 
 /**
+ * A doc whose id, title or body contains every term.
+ * @typedef {object} DocHit
+ * @property {string} id
+ * @property {string} title
+ * @property {string|null} heading Nearest heading above the first matching body line.
+ * @property {Snippet|null} snippet That first matching body line.
+ */
+
+/**
  * The hits of one search.
  * @typedef {object} SearchResults
  * @property {CardHit[]} cards Matching cards: active ones first in `ls` order, then archived
  *   ones by id.
  * @property {ColumnHit[]} columns Matching columns, in board order.
+ * @property {DocHit[]} [docs] Matching docs, in docs-list order; absent when none.
  * @property {boolean} board Whether the board title and description contain every term.
  */
 

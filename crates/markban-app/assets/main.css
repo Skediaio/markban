@@ -665,3 +665,201 @@ button.history-row:hover, button.history-row:focus-visible { background: var(--c
 .seen-only .lane-cell.closed:has(.card.changed) { display: block; }
 .seen-only .lane-cell.closed:has(.card.changed) .cards { display: grid; }
 .seen-only .lane-cell.closed .count, .seen-only .cell-more { display: none; }
+
+/* Docs: the Board | Docs switch, key docs under the description, the docs view, the chips the
+   server makes of links to cards and docs, and the doc hits of a search. */
+.topbar-left { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.view-switch { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--column); }
+.view-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.view-tab[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.view-tab:hover, .view-tab:focus-visible { color: var(--text); outline: none; }
+.view-tab:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+
+.key-docs { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.key-docs-label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.key-doc {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.key-doc .icon, .ref-pill .icon { color: var(--muted); }
+.key-doc:hover, .key-doc:focus-visible { border-color: var(--accent); outline: none; }
+
+.docs-view { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 32px; align-items: start; }
+.doc-rail ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.docs-head, .doc-back { display: none; }
+.rail-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.doc-item {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.doc-item-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
+.doc-item-title .icon:first-child { color: var(--muted); }
+.doc-item-title > .icon:last-child { display: none; margin-left: auto; color: var(--muted); }
+.doc-item-excerpt { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.doc-item:hover, .doc-item:focus-visible { border-color: var(--accent); outline: none; }
+.doc-item.selected { background: var(--accent-bg); border-color: var(--accent); box-shadow: none; }
+.doc-item.selected .doc-item-title, .doc-item.selected .doc-item-title .icon { color: var(--accent); }
+.doc-item.selected .doc-item-excerpt { color: var(--text); }
+
+.doc-panel {
+  min-width: 0;
+  padding: 28px 40px 36px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.doc-path { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.doc-title { margin: 0 0 16px; font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; overflow-wrap: anywhere; }
+.doc-page .markdown { max-width: 760px; font-size: 16px; line-height: 1.65; }
+.doc-page .markdown h1, .doc-page .markdown h2 { font-size: 1.35rem; margin: 1.6em 0 0.5em; }
+.doc-page .markdown h3, .doc-page .markdown h4, .doc-page .markdown h5, .doc-page .markdown h6 { font-size: 1.1rem; margin: 1.4em 0 0.4em; }
+.doc-page .markdown [id] { scroll-margin-top: 16px; }
+.doc-back {
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 12px;
+  padding: 4px 8px 4px 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* A link the server turned into a chip: a card (lane dot, title, column), or a missing target. */
+.markdown a.mb-chip, .markdown .mb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--lane, var(--lane-slate)) 35%, transparent);
+  border-radius: 999px;
+  background: var(--lane-bg, var(--lane-slate-bg));
+  color: var(--text);
+  font-size: 0.875em;
+  line-height: 1.55;
+  text-decoration: none;
+  vertical-align: baseline;
+}
+.mb-chip .mb-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--lane, var(--lane-slate)); }
+.mb-chip .mb-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-chip .mb-sep, .mb-chip .mb-col { flex: none; color: var(--muted); font-size: 0.9em; }
+.mb-chip .mb-sep { margin-right: -2px; }
+.markdown a.mb-chip:hover, .markdown a.mb-chip:focus-visible { border-color: var(--lane, var(--accent)); outline: none; }
+.markdown .mb-missing {
+  background: var(--warn-bg);
+  border: 1px dashed var(--warn-border);
+  color: var(--warn-text);
+}
+/* The broken-link icon (Lucide unlink) as a mask, so it takes the text colour and needs no markup. */
+.mb-missing::before {
+  content: "";
+  flex: none;
+  width: 13px;
+  height: 13px;
+  background: currentColor;
+  -webkit-mask: var(--mb-unlink) center / contain no-repeat;
+  mask: var(--mb-unlink) center / contain no-repeat;
+  --mb-unlink: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71'/%3E%3Cpath d='m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71'/%3E%3Cline x1='8' x2='8' y1='2' y2='5'/%3E%3Cline x1='2' x2='5' y1='8' y2='8'/%3E%3Cline x1='16' x2='16' y1='19' y2='22'/%3E%3Cline x1='19' x2='22' y1='16' y2='16'/%3E%3C/svg%3E");
+}
+
+/* "Referenced in" on a card. */
+.card-refs { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--divider); }
+.card-refs h3 { margin: 0 0 10px; font-size: 14px; }
+.ref-pills { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.ref-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 12px;
+  border: none;
+  border-radius: 999px;
+  background: var(--column);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.ref-pill:hover, .ref-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+
+/* Search: marked terms and doc hits. */
+mark { background: var(--accent-bg); color: inherit; border-radius: 3px; }
+.doc-hit .hit-title { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; }
+.doc-hit .hit-title .icon { color: var(--muted); }
+.hit-snippet { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
+.hit-column.hit-doc { background: var(--accent-bg); color: var(--accent); }
+
+@media (max-width: 600px) {
+  .topbar-left { gap: 8px; }
+  .topbar.has-docs .brand-name { display: none; }
+  .view-tab { padding: 5px 9px; }
+  /* One page at a time: the list, or the open doc with a way back. */
+  .docs-view { display: block; }
+  .docs-view.has-doc .doc-rail, .docs-view:not(.has-doc) .doc-panel, .rail-title { display: none; }
+  .docs-view.has-doc .doc-back { display: inline-flex; }
+  .docs-head { display: block; margin: 8px 0 16px; }
+  .docs-head h1 { margin: 0; font-size: 1.5rem; font-weight: 700; }
+  .docs-head p { margin: 0; color: var(--muted); }
+  .doc-item { padding: 14px 16px; }
+  /* The list has no selection until a doc is opened. */
+  .docs-view:not(.has-doc) .doc-item.selected { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow); }
+  .docs-view:not(.has-doc) .doc-item.selected .doc-item-title, .docs-view:not(.has-doc) .doc-item.selected .doc-item-title .icon { color: var(--text); }
+  .docs-view:not(.has-doc) .doc-item.selected .doc-item-title .icon { color: var(--muted); }
+  .docs-view:not(.has-doc) .doc-item.selected .doc-item-excerpt { color: var(--muted); }
+  .doc-item-title { font-size: 16px; font-weight: 600; }
+  .doc-item-title > .icon:last-child { display: block; }
+  .doc-item-excerpt { font-size: 14px; }
+  .doc-panel { padding: 20px 18px 28px; border-radius: 14px; }
+  .doc-title { font-size: 1.6rem; }
+  .doc-page .markdown { font-size: 15px; }
+}

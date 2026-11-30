@@ -4,6 +4,10 @@ Read-only viewer for a markban board: a Dioxus 0.7.10 fullstack app (server plus
 board directory and never writes to it. Edits made by agents or by hand show up in the open page within about
 a second, without a reload.
 
+Boards with a `docs/` directory get a Board | Docs switch: the docs list, each doc rendered like a card
+description, links to cards as chips (lane dot, title, column), links to docs as navigation, a "Referenced in"
+section in the card dialog and doc hits in search. The page is mirrored in the URL hash (`#doc=<id>`).
+
 ## Run
 
 Needs the Rust toolchain with the `wasm32-unknown-unknown` target and `dx` 0.7.10

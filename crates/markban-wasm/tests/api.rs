@@ -4,7 +4,7 @@
 
 use markban_core::fs::load;
 use markban_core::view;
-use markban_wasm::{InFile, card_detail, check_board, parse_board};
+use markban_wasm::{InFile, card_detail, check_board, doc_detail, parse_board};
 use std::path::{Path, PathBuf};
 
 fn demo_dir() -> PathBuf {
@@ -15,6 +15,7 @@ fn read_files(dir: &Path) -> Vec<InFile> {
     let mut files = vec![InFile {
         path: "board.md".into(),
         content: std::fs::read_to_string(dir.join("board.md")).unwrap(),
+        unreadable: false,
     }];
     let mut names: Vec<_> = std::fs::read_dir(dir.join("cards"))
         .unwrap()
@@ -25,7 +26,21 @@ fn read_files(dir: &Path) -> Vec<InFile> {
         files.push(InFile {
             path: format!("cards/{name}"),
             content: std::fs::read_to_string(dir.join("cards").join(&name)).unwrap(),
+            unreadable: false,
         });
+    }
+    if let Ok(entries) = std::fs::read_dir(dir.join("docs")) {
+        let mut names: Vec<_> = entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        for name in names {
+            files.push(InFile {
+                path: format!("docs/{name}"),
+                content: std::fs::read_to_string(dir.join("docs").join(&name)).unwrap(),
+                unreadable: false,
+            });
+        }
     }
     files
 }
@@ -34,6 +49,15 @@ fn file(path: &str, content: &str) -> InFile {
     InFile {
         path: path.into(),
         content: content.into(),
+        unreadable: false,
+    }
+}
+
+fn unreadable(path: &str) -> InFile {
+    InFile {
+        path: path.into(),
+        content: String::new(),
+        unreadable: true,
     }
 }
 
@@ -52,6 +76,31 @@ fn card_returns_detail_or_none() {
     assert_eq!(card.title, "Write spec v0.1");
     assert!(card.description.starts_with("The format in"));
     assert!(card_detail(read_files(&demo_dir()), "nope").is_none());
+}
+
+#[test]
+fn doc_returns_detail_with_backlinks_or_none() {
+    let files = vec![
+        file(
+            "board.md",
+            "---\nmarkban: 0.1\ntitle: T\ncolumns:\n  - id: todo\n    name: Todo\n---\n",
+        ),
+        file(
+            "cards/a.md",
+            "---\ntitle: A\ncolumn: todo\n---\nSee [rules](../docs/rules.md).\n",
+        ),
+        file(
+            "docs\\rules.md",
+            "---\ntitle: Rules\n---\n## Refunds\n\n[A](../cards/a.md)\n",
+        ),
+    ];
+    let doc = doc_detail(files, "rules").unwrap();
+    assert_eq!(doc.title, "Rules");
+    assert_eq!(doc.references[0].id, "a");
+    assert_eq!(doc.referenced_in[0].id, "a");
+    assert!(doc_detail(vec![], "rules").is_none());
+    let demo = doc_detail(read_files(&demo_dir()), "nope");
+    assert!(demo.is_none());
 }
 
 #[test]
@@ -132,4 +181,19 @@ fn search_refuses_too_many_terms_and_overlong_terms() {
     let many: Vec<String> = (0..33).map(|i| format!("t{i}")).collect();
     assert!(markban_wasm::search(vec![], many).is_err());
     assert!(markban_wasm::search(vec![], vec!["a".repeat(257)]).is_err());
+}
+
+#[test]
+fn unreadable_files_stay_taken_without_diagnostics() {
+    let files = vec![
+        file(
+            "board.md",
+            "---\nmarkban: 0.1\ntitle: T\ncolumns:\n  - id: todo\n    name: Todo\n---\n\n[d](docs/gone.md) [c](cards/gone.md)\n",
+        ),
+        unreadable("docs/gone.md"),
+        unreadable("cards/gone.md"),
+    ];
+    let view = parse_board(files);
+    assert!(view.diagnostics.is_empty(), "{:?}", view.diagnostics);
+    assert!(view.docs.is_empty());
 }

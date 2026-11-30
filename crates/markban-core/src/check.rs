@@ -5,6 +5,7 @@ use crate::diagnostic::{Code, Diagnostic};
 use crate::frontmatter::ValueError;
 use crate::frontmatter::line_number;
 use crate::id::{MAX_ID_LEN, is_valid_id};
+use crate::links::{self, RefKind};
 use crate::order::Decimal;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,10 +53,75 @@ pub fn check(board: &Board) -> Vec<Diagnostic> {
             "not a card file; cards are `<id>.md`, remove or move this entry",
         ));
     }
+    check_docs(board, &mut out);
+    check_links(board, &mut out);
     out.sort_by(|a, b| {
         (&a.file, a.line, a.code, &a.message).cmp(&(&b.file, b.line, b.code, &b.message))
     });
     out
+}
+
+/// W008 for the problems of `docs/`: entries that are not `<id>.md`, ids that are not valid, and
+/// docs without frontmatter or `title`. A doc never produces an error.
+fn check_docs(board: &Board, out: &mut Vec<Diagnostic>) {
+    for name in &board.docs_ignored {
+        out.push(Diagnostic::new(
+            Code::W008,
+            format!("docs/{name}"),
+            None,
+            "not a doc file; docs are `<id>.md`, remove or move this entry",
+        ));
+    }
+    for (id, doc) in &board.docs {
+        let file = format!("docs/{}", doc.file_name());
+        let mut push = |line, message: String| {
+            out.push(Diagnostic::new(Code::W008, file.clone(), line, message))
+        };
+        if !is_valid_id(id) || id.len() > MAX_ID_LEN {
+            push(
+                None,
+                format!(
+                    "doc file name '{id}.md' is not a valid id; use lowercase letters, digits and single '-', at most {MAX_ID_LEN} characters, e.g. 'business-rules'"
+                ),
+            );
+        }
+        let Some(fm) = &doc.frontmatter else {
+            let why = doc.error.map(|e| e.to_string()).unwrap_or_default();
+            push(
+                Some(1),
+                format!("doc has no frontmatter ({why}); the doc is listed by its id"),
+            );
+            continue;
+        };
+        if !matches!(value(doc, "title"), Ok(Some(_))) {
+            push(
+                fm.line_of("title").or(Some(1)),
+                "doc `title` is missing; add `title: <text>`; the doc is listed by its id"
+                    .to_string(),
+            );
+        }
+    }
+}
+
+/// W007 for every link into `cards/` or `docs/` whose card or doc does not exist.
+fn check_links(board: &Board, out: &mut Vec<Diagnostic>) {
+    for (source, link) in links::all_links(board) {
+        let (exists, kind, dir) = match link.kind {
+            RefKind::Card => (board.card_exists(&link.id), "card", "cards"),
+            RefKind::Doc => (board.doc_exists(&link.id), "doc", "docs"),
+        };
+        if !exists {
+            out.push(Diagnostic::new(
+                Code::W007,
+                source.path(),
+                Some(link.line),
+                format!(
+                    "link to missing {kind} '{id}'; create {dir}/{id}.md or fix the link",
+                    id = link.id
+                ),
+            ));
+        }
+    }
 }
 
 fn card_line(board: &Board, id: &str, key: &str) -> Option<u32> {

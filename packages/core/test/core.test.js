@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { card, check, init, loadBoard, openBoard, parseBoard, readBoardFiles, search } from '../src/index.node.js';
+import { card, check, doc, init, loadBoard, openBoard, parseBoard, readBoardFiles, search } from '../src/index.node.js';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const demo = join(here, '../../../examples/demo-board');
@@ -41,6 +41,21 @@ describe('API on in-memory files', () => {
       column: 'done',
     });
     expect(card(files, 'missing')).toBeNull();
+  });
+
+  it('doc returns the doc with references and backlinks, or null', () => {
+    const scope = doc(files, 'scope');
+    expect(scope).toMatchObject({ id: 'scope', title: 'Scope' });
+    expect(scope?.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(scope?.references.some((r) => r.target_kind === 'card' && r.exists)).toBe(true);
+    expect(doc(files, 'missing')).toBeNull();
+    expect(openBoard(demo).doc('scope')).toEqual(scope);
+    const spec = card(files, '0001-spec-draft');
+    expect(spec?.referenced_in?.[0]).toMatchObject({ source_kind: 'doc', id: 'scope' });
+  });
+
+  it('search finds docs', () => {
+    expect(search(files, ['scope']).docs?.map((d) => d.id)).toContain('scope');
   });
 
   it('init() is a no-op in Node', async () => {
@@ -179,6 +194,34 @@ describe('symbolic links are never followed', () => {
     mkdirSync(join(dir, 'cards'));
     writeFileSync(join(dir, 'cards/bad.md'), Buffer.from([0x2d, 0x2d, 0x2d, 0xff, 0xfe]));
     expect(loadBoard(dir).diagnostics).toMatchObject([{ code: 'E009', file: 'cards/bad.md' }]);
+  });
+
+  it('docs that are links or unreadable are W008, never errors, and their names stay taken', () => {
+    const outside = tmp();
+    writeFileSync(join(outside, 'x.md'), '---\ntitle: X\n---\n');
+    const dir = tmp();
+    writeFileSync(join(dir, 'board.md'), `${boardMd}\n[l](docs/link.md) [b](docs/bad.md)\n`);
+    mkdirSync(join(dir, 'docs'));
+    symlinkSync(join(outside, 'x.md'), join(dir, 'docs/link.md'));
+    writeFileSync(join(dir, 'docs/bad.md'), Buffer.from([0x2d, 0xff, 0xfe]));
+    const view = loadBoard(dir);
+    expect(view.diagnostics.map((d) => [d.code, d.file])).toEqual([
+      ['W008', 'docs/bad.md'],
+      ['W008', 'docs/link.md'],
+    ]);
+    expect(view.docs ?? []).toEqual([]);
+  });
+
+  it('a docs directory that is a link, or a plain file, is W008', () => {
+    const outside = tmp();
+    const dir = tmp();
+    writeFileSync(join(dir, 'board.md'), boardMd);
+    symlinkSync(outside, join(dir, 'docs'));
+    expect(loadBoard(dir).diagnostics).toMatchObject([{ code: 'W008', file: 'docs' }]);
+    const dir2 = tmp();
+    writeFileSync(join(dir2, 'board.md'), boardMd);
+    writeFileSync(join(dir2, 'docs'), 'x');
+    expect(loadBoard(dir2).diagnostics).toMatchObject([{ code: 'W008', file: 'docs' }]);
   });
 
   it('openBoard gives card details', () => {

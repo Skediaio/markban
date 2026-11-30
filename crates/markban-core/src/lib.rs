@@ -10,6 +10,7 @@ pub mod diagnostic;
 pub mod frontmatter;
 pub mod fs;
 pub mod label;
+pub mod links;
 pub mod order;
 pub mod search;
 

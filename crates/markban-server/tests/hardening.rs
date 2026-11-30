@@ -304,6 +304,36 @@ fn a_run_past_the_card_limit_is_refused_and_writes_nothing() {
 }
 
 #[test]
+fn docs_count_toward_the_card_limit_and_the_size_limit() {
+    let f = Fixture::with(|c| {
+        c.limits.max_cards = 2;
+        c.limits.max_card_bytes = 1024;
+    });
+    let run = |body: &str| f.post("/api/boards/acme/run", Some(&f.anna), body);
+    assert_eq!(run(r#"[{"cmd":"card.add","title":"One"}]"#).status, 200);
+    assert_eq!(run(r#"[{"cmd":"doc.add","title":"Two"}]"#).status, 200);
+    let before = board_files(&f.board("acme"));
+    let r = run(r#"[{"cmd":"doc.add","title":"Three"}]"#);
+    assert_eq!(r.status, 400, "{}", r.body);
+    let msg = r.json()["error"].as_str().unwrap().to_string();
+    assert!(msg.contains("at most 2 cards and docs"), "{msg}");
+    assert_eq!(board_files(&f.board("acme")), before);
+    let r = run(&format!(
+        r#"[{{"cmd":"doc.edit","id":"two","body":"{}"}}]"#,
+        "x".repeat(2000)
+    ));
+    assert_eq!(r.status, 400, "{}", r.body);
+    let msg = r.json()["error"].as_str().unwrap().to_string();
+    assert!(
+        msg.contains("doc 'two'") && msg.contains("at most 1024 bytes"),
+        "{msg}"
+    );
+    assert_eq!(board_files(&f.board("acme")), before);
+    // Shrinking is always allowed.
+    assert_eq!(run(r#"[{"cmd":"doc.remove","id":"two"}]"#).status, 200);
+}
+
+#[test]
 fn a_card_file_past_the_size_limit_is_refused() {
     let f = Fixture::with(|c| c.limits.max_card_bytes = 1024);
     let r = f.post(

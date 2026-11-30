@@ -5,7 +5,7 @@
 use markban_core::board::Board;
 use markban_core::diagnostic::{Code, Diagnostic};
 use markban_core::search::{SearchResults, search as core_search};
-use markban_core::view::{self, BoardView, CardDetail};
+use markban_core::view::{self, BoardView, CardDetail, DocDetail};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -14,6 +14,10 @@ use wasm_bindgen::prelude::*;
 pub struct InFile {
     pub path: String,
     pub content: String,
+    /// The file exists but could not be loaded (a symbolic link, unreadable or not UTF-8): its
+    /// name stays taken, `content` is ignored and no diagnostic is made here.
+    #[serde(default)]
+    pub unreadable: bool,
 }
 
 /// `(file name, bytes)` of the card files.
@@ -25,6 +29,12 @@ struct Split {
     cards: Cards,
     /// Names in `cards/` that are not card files: other extensions, subdirectories.
     ignored: Vec<String>,
+    docs: Cards,
+    /// Names in `docs/` that are not doc files.
+    docs_ignored: Vec<String>,
+    /// File names in `cards/` and `docs/` that exist but could not be loaded.
+    taken: Vec<String>,
+    docs_taken: Vec<String>,
 }
 
 /// Splits the files into `board.md`, card files and ignored names. Paths use `/` (or `\\`) and
@@ -36,6 +46,10 @@ fn split(files: Vec<InFile>) -> Split {
         board_md: None,
         cards: Vec::new(),
         ignored: Vec::new(),
+        docs: Vec::new(),
+        docs_ignored: Vec::new(),
+        taken: Vec::new(),
+        docs_taken: Vec::new(),
     };
     for file in files {
         let path = file.path.replace('\\', "/");
@@ -46,9 +60,22 @@ fn split(files: Vec<InFile>) -> Split {
             match rest.split_once('/') {
                 Some((dir, _)) if !dir.is_empty() => out.ignored.push(dir.to_string()),
                 Some(_) => {}
+                None if !rest.is_empty() && file.unreadable => out.taken.push(rest.to_string()),
                 None if !rest.is_empty() => out
                     .cards
                     .push((rest.to_string(), file.content.into_bytes())),
+                None => {}
+            }
+        } else if let Some(rest) = path.strip_prefix("docs/") {
+            match rest.split_once('/') {
+                Some((dir, _)) if !dir.is_empty() => out.docs_ignored.push(dir.to_string()),
+                Some(_) => {}
+                None if !rest.is_empty() && file.unreadable => {
+                    out.docs_taken.push(rest.to_string());
+                }
+                None if !rest.is_empty() => {
+                    out.docs.push((rest.to_string(), file.content.into_bytes()))
+                }
                 None => {}
             }
         }
@@ -61,9 +88,22 @@ fn load(files: Vec<InFile>) -> (Option<Board>, Vec<Diagnostic>) {
         board_md,
         cards,
         ignored,
+        docs,
+        docs_ignored,
+        taken,
+        docs_taken,
     } = split(files);
     match board_md {
-        Some(bytes) => Board::parse(&bytes, cards, ignored),
+        Some(bytes) => {
+            let (board, diagnostics) =
+                Board::parse_with_docs(&bytes, cards, ignored, docs, docs_ignored);
+            let board = board.map(|mut board| {
+                board.taken.extend(taken);
+                board.docs_taken.extend(docs_taken);
+                board
+            });
+            (board, diagnostics)
+        }
         None => (
             None,
             vec![Diagnostic::new(
@@ -104,6 +144,8 @@ pub fn parse_board(files: Vec<InFile>) -> BoardView {
             lanes: Vec::new(),
             unsorted: Vec::new(),
             archived: Vec::new(),
+            docs: Vec::new(),
+            key_docs: Vec::new(),
             diagnostics: parse_diagnostics,
         },
     }
@@ -114,6 +156,13 @@ pub fn parse_board(files: Vec<InFile>) -> BoardView {
 pub fn card_detail(files: Vec<InFile>, id: &str) -> Option<CardDetail> {
     let (board, _) = load(files);
     view::card(&board?, id)
+}
+
+/// The doc `id` in full, `None` when there is no usable board or no such doc.
+#[must_use]
+pub fn doc_detail(files: Vec<InFile>, id: &str) -> Option<DocDetail> {
+    let (board, _) = load(files);
+    view::doc(&board?, id)
 }
 
 /// All diagnostics of the board, sorted.
@@ -134,6 +183,7 @@ pub fn search(files: Vec<InFile>, terms: Vec<String>) -> Result<SearchResults, S
             .map(|()| SearchResults {
                 cards: Vec::new(),
                 columns: Vec::new(),
+                docs: Vec::new(),
                 board: false,
             })
             .map_err(|e| e.to_string()),
@@ -170,6 +220,15 @@ pub fn parse_board_js(files: JsValue) -> Result<JsValue, JsError> {
 #[wasm_bindgen(js_name = card)]
 pub fn card_js(files: JsValue, id: &str) -> Result<JsValue, JsError> {
     to_js(&card_detail(files_from(files)?, id))
+}
+
+/// `doc(files, id)`: the `DocDetail`, or `null`.
+///
+/// # Errors
+/// `files` is not an array of `{ path, content }` strings.
+#[wasm_bindgen(js_name = doc)]
+pub fn doc_js(files: JsValue, id: &str) -> Result<JsValue, JsError> {
+    to_js(&doc_detail(files_from(files)?, id))
 }
 
 /// `check(files)`: the diagnostics.

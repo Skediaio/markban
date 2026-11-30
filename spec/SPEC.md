@@ -18,6 +18,8 @@ A board is a directory:
   board.md          # board title, columns, optional description
   cards/
     <id>.md         # one file per card: title, column, order, description
+  docs/             # optional
+    <id>.md         # one file per doc: product scope, business rules, agreements (§ 10)
   .markban.lock     # optional, tool-owned: advisory lock file, never part of the board
 ```
 
@@ -87,7 +89,7 @@ a lane, "A DES card goes to Done once the design is in the file." A card is alwa
 cards. A tool inserts a missing top-level `rules:` just before `columns:` and a lane's `rules:` after the lane's
 last key line; removing a list's last rule removes its `rules:` line too. The key is optional and the format
 version stays `0.1`: older tools preserve it as an unknown key. Lasting product rules (principles, acceptance
-criteria) belong in the project's docs, which a card links to, not on the board.
+criteria) belong in the board's docs (`docs/<id>.md`, § 10), which a card links to, not in `rules:`.
 
 **Lanes** group cards across the columns, for example per theme, team or urgency. They are optional: a board
 without `lanes` has no lanes and looks as before. Lanes do not change the order of a column: `order` still sorts
@@ -153,7 +155,7 @@ These rules hold for agents editing by hand and for tools.
 - **Remove a column**: only when no card refers to it (archived cards count); move or remove its cards first.
 - **Read the rules** (`markban about [-l <lane>]`) before changing cards.
 - **Finish a split card**: a card whose remaining work is split into other cards is done; move it to the done
-  column. Lasting product rules go in the project's docs, which the card links to.
+  column. Lasting product rules go in a doc (`docs/<id>.md`, § 10), which the card links to.
 - **Add or remove a rule**: edit `rules:` in `board.md` (a lane's under its item), one line per rule.
 - Preserve unknown keys, lines and content. Keep line endings as they are.
 - Never write a file partially: write a temporary file next to it and rename it into place.
@@ -190,6 +192,8 @@ Warnings do not make a board invalid:
 | `W004` | Card `lane` is not a lane of `board.md` (or the board has no `lanes`); the card counts as without a lane. A malformed or duplicated lane id or a lane without a name in `board.md` is `E004`. |
 | `W005` | Lane `color` is not one of the named colours; the lane takes its positional colour. |
 | `W006` | Card `for` is not a lane of `board.md` (or the board has no `lanes`); the card counts as not for a lane. |
+| `W007` | A link in `board.md`, a card or a doc points into `cards/` or `docs/` at a card or doc that does not exist (§ 10). |
+| `W008` | A file or directory in `docs/` that is not `<id>.md`, a symbolic link, or a doc without frontmatter or `title` (it is listed by its id). |
 
 A viewer shows cards with an unknown column in an extra "Unsorted" column and still renders the rest.
 
@@ -219,6 +223,10 @@ Column parameters accept an id or a name (case-insensitive). Positions are ancho
 | `lane.remove` | `lane`, `move_to?` (lane) |
 | `rule.add` | `text`, `lane?` (lane; default: the board's rules) |
 | `rule.remove` | `text`, `lane?` (lane; default: the board's rules) |
+| `doc.add` | `title`, `body?`, `id?`, position◊ |
+| `doc.edit` | `id`, `title?`, `body?`, `append?`, `if_unchanged?`‡ |
+| `doc.move` | `id`, position◊ |
+| `doc.remove` | `id` |
 
 † Position: one of `top: true`, `before: <card id>`, `after: <card id>`; default the end of the column.
 
@@ -237,7 +245,10 @@ lane stays as it is. `card.move` with only `lane` changes the lane and keeps the
 Lane parameters accept an id or a name. `lane.remove` counts archived cards like `column.remove`: with
 `move_to` they move to that lane, without it the command is refused with the counts.
 
-‡ `if_unchanged`: the SHA-256 (64 hex digits) of the card file as last read; `markban show --json` prints it as
+◊ Doc position: one of `top: true`, `before: <doc id>`, `after: <doc id>`; default the end of the docs list. It
+sets the doc's `order` exactly as card positions do within a column.
+
+‡ `if_unchanged`: the SHA-256 (64 hex digits) of the card (or doc) file as last read; `markban show --json` prints it as
 `sha256`. When the card changed since, the edit is refused as contention (exit code 3) and nothing is written.
 
 When a tool picks an `order` between two neighbours, it takes the midpoint and moves it by a small offset
@@ -273,6 +284,12 @@ markban lane add|rename|mv|rm|color ...
 markban about [-l Lane]         # the board's rules, then each lane's (or one lane's); read before changing cards
 markban rule add "text" [-l Lane]   # add a rule to the board, or to a lane
 markban rule rm "text" [-l Lane]    # remove the rule with exactly this text
+markban docs                    # every doc, one line each: <id>  <title>
+markban doc <id>                # one doc with its body
+markban doc add "Title" [-d "text"] [--top | --before <id> | --after <id>]
+markban doc edit <id> [--title "..."] [-d "..." | --append "..."]
+markban doc mv <id> (--top | --before <id> | --after <id>)
+markban doc rm <id>
 markban run < commands.jsonl    # many commands, all or nothing
 markban check
 ```
@@ -295,7 +312,8 @@ newline and tab) with U+FFFD, so a board cannot inject terminal escape sequences
 
 **Search.** `markban search <term> [<term>…]` matches every term (case-insensitive, literal substring, no
 wildcards or patterns) somewhere in the searched text; a hit needs all terms. Searched text: per card its id,
-title and description; per column its id and name; and the board title and description. Cards print in `ls`
+title and description; per column its id and name; per doc its id, title and body; and the board title and
+description. Cards print in `ls`
 order as `<id>  <title>  <column>`, with `(archived)` appended for archived cards and, when a term matched
 only the description, the first matching description line as an indented snippet (`:<line no>: <trimmed
 text>`). Matching columns print `column <id>  <name>`, a matching board `board  <title>`, after the cards.
@@ -385,6 +403,7 @@ hosts, loopback included only when listed.
 | `GET /api/boards` | `[{"id","title"}]`, the boards the token may use |
 | `GET /api/boards/<id>` | the board view, as `markban ls --json` |
 | `GET /api/boards/<id>/cards/<card>` | the card, as `markban show --json` |
+| `GET /api/boards/<id>/docs/<doc>` | the doc, as `markban doc <id> --json` |
 | `POST /api/boards/<id>/run` | body: a JSON array of commands, all or nothing; `{"outcomes":[{"id"}]}` |
 | `GET /api/boards/<id>/log?limit=N` | the last N log entries (default 50, at most 1000), newest last |
 
@@ -397,8 +416,8 @@ refused with code 1 and one line.
 
 | Limit | Default | Flag | Past it |
 |---|---|---|---|
-| cards per board after a run | 5000 | `--max-cards` | 400, code 1 (a board may always shrink) |
-| bytes per card file a run writes | 256 KiB | `--max-card-bytes` | 400, code 1 |
+| cards plus docs per board after a run | 5000 | `--max-cards` | 400, code 1 (a board may always shrink) |
+| bytes per card or doc file a run writes | 256 KiB | `--max-card-bytes` | 400, code 1 |
 | requests in flight | 64 | `--max-requests` | 503, code 3, at once |
 | time per request, body included | 30 s | `--request-timeout` | 503; code 3 for a read, code 4 for a write (it may still have been applied: check the log) |
 | time to send the request headers, and keep-alive idle time | 10 s | | connection closed |
@@ -436,6 +455,57 @@ not loopback (`localhost`, `127.0.0.0/8`, `[::1]`), because the token would cros
 `--allow-insecure-http` or `MARKBAN_ALLOW_INSECURE_HTTP=1` lifts that on a trusted network. Loopback `http://`
 never goes through a proxy; any other URL honours `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` from
 the environment, so a proxy set there sees the server's host name (for `https://`, not the token).
+
+## 10. Docs (`docs/<id>.md`)
+
+Docs hold what is true for the whole product rather than for one card: its scope, business rules, working
+agreements, a glossary. They live next to the cards so agents and people read them in the same place, and they
+link to the cards that implement them.
+
+```markdown
+---
+title: Business rules
+order: 2000
+---
+
+## Refunds
+
+Customers can request a refund within 14 days. [Refund within 14 days](../cards/refund-14-days.md) implements
+the self-service request.
+```
+
+| Key | Required | Notes |
+|---|---|---|
+| `title` | yes | One line. Missing (or no frontmatter): `W008`, and the doc is listed by its id. |
+| `order` | no | Same syntax as a card's `order`. Sorts the docs list: docs with an `order` ascending, ties by id, then docs without `order` by id. An invalid `order` counts as missing. |
+
+The file name without `.md` is the doc id, with the same rules as a card id (§ 4); doc ids and card ids are
+separate namespaces. Everything after the closing `---` is the body, free Markdown. Unknown keys are preserved.
+`docs/` is optional; symbolic links in it are ignored like in `cards/`. A doc never makes a board invalid: its
+problems are warnings.
+
+**Links.** References are plain relative Markdown links, `[text](path)` or `[text](path#heading)`, so they also
+work on a git host and in any editor. A link is a reference when its path, resolved against the directory of
+the file it is in, is `cards/<id>.md` or `docs/<id>.md` of the board: from a doc `../cards/<id>.md` or
+`<id>.md`, from a card `../docs/<id>.md`, from the body of `board.md` `docs/<id>.md`. Links with a scheme
+(`https:`, `mailto:`), absolute paths, paths that leave the board, and links inside code are not references. A
+reference to an id that does not exist is `W007` (an archived card exists). The part after `#` is not checked.
+Only fenced code blocks and inline code are skipped: indented code blocks, fences inside blockquotes or lists,
+reference-style links and links in raw HTML blocks are not treated specially (the first two may count as
+references, the last two are not found). A heading shown with a backlink is its plain text: links show their
+label, images are dropped and emphasis and code markers are removed.
+
+**Derived views** (computed on read, never stored):
+
+- *Key docs*: the docs the body of `board.md` links to, in order of first appearance. A viewer shows them at the
+  top of the board; agents read them before they act.
+- *Referenced in*: per card or doc, the docs and cards that link to it, each with the nearest heading above
+  the link (`Business rules › Refunds`).
+
+**Rules for writers.** Add a doc by creating `docs/<id>.md` (create `docs/` when missing). Edit its title or
+body in place; never rename a doc id. The ids `add`, `edit`, `mv`, `rm` and `help` are reserved: `markban doc <id>` reads
+them as subcommands, so `doc.add` never allocates them. Remove a doc by deleting its file; links to it then warn (`W007`). Record a
+rule or agreement in a doc, not in a card's chat or description, and link the cards that implement it.
 
 ## Reserved for later versions
 

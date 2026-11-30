@@ -42,6 +42,16 @@ fn boards() -> &'static Vec<Board> {
             ("c.md".to_string(), b"---\ntitle: C\ncolumn: done\nlane: dev\narchived: true\n---\n".to_vec()),
         ];
         boards.push(Board::parse(laned.as_bytes(), cards, vec![]).0.unwrap());
+        let docs = vec![
+            ("rules.md".to_string(), b"---\ntitle: Rules\norder: 1\n---\n\n# Top\n\nSee [a](../cards/a.md#x), [gone](../cards/gone.md), [d](other.md) and `[c](c.md)`.\n".to_vec()),
+            ("other.md".to_string(), b"---\ntitle: Other\n---\n\n```\n[x](rules.md)\n```\n[r](rules.md)\n".to_vec()),
+            ("bare.md".to_string(), b"no frontmatter [a](../cards/a.md)\n".to_vec()),
+        ];
+        boards.push(
+            Board::parse_with_docs(laned.as_bytes(), vec![], vec![], docs, vec!["x.txt".to_string()])
+                .0
+                .unwrap(),
+        );
         boards
     })
 }
@@ -167,6 +177,34 @@ fn command() -> impl Strategy<Value = Command> {
         (text(), opt()).prop_map(|(lane, move_to)| Command::LaneRemove { lane, move_to }),
         (text(), opt()).prop_map(|(text, lane)| Command::RuleAdd { text, lane }),
         (text(), opt()).prop_map(|(text, lane)| Command::RuleRemove { text, lane }),
+        (text(), opt(), opt(), any::<bool>(), opt(), opt()).prop_map(
+            |(title, body, id, top, before, after)| Command::DocAdd {
+                title,
+                body,
+                id,
+                top,
+                before,
+                after
+            }
+        ),
+        (text(), opt(), opt(), opt(), opt()).prop_map(|(id, title, body, append, if_unchanged)| {
+            Command::DocEdit {
+                id,
+                title,
+                body,
+                append,
+                if_unchanged,
+            }
+        }),
+        (text(), any::<bool>(), opt(), opt()).prop_map(|(id, top, before, after)| {
+            Command::DocMove {
+                id,
+                top,
+                before,
+                after,
+            }
+        }),
+        text().prop_map(|id| Command::DocRemove { id }),
     ]
 }
 
@@ -181,19 +219,26 @@ fn error_keys(board: &Board) -> Vec<(String, String)> {
 
 fn reparse(board: &Board) -> Board {
     let files = board.files();
-    let (board_md, cards) = files.split_first().unwrap();
-    let cards = cards
-        .iter()
-        .map(|(path, bytes)| {
-            (
-                path.strip_prefix("cards/").unwrap().to_string(),
-                bytes.clone(),
-            )
-        })
-        .collect();
-    Board::parse(&board_md.1, cards, board.ignored.clone())
-        .0
-        .unwrap()
+    let (board_md, rest) = files.split_first().unwrap();
+    let part = |dir: &str| -> Vec<(String, Vec<u8>)> {
+        rest.iter()
+            .filter_map(|(path, bytes)| {
+                Some((
+                    path.strip_prefix(dir)?.strip_prefix('/')?.to_string(),
+                    bytes.clone(),
+                ))
+            })
+            .collect()
+    };
+    Board::parse_with_docs(
+        &board_md.1,
+        part("cards"),
+        board.ignored.clone(),
+        part("docs"),
+        board.docs_ignored.clone(),
+    )
+    .0
+    .unwrap()
 }
 
 proptest! {
@@ -214,6 +259,11 @@ proptest! {
                         prop_assert!(known.contains(&key), "new error {key:?} after {cmd:?}");
                     }
                     prop_assert_eq!(reparse(&board).files(), board.files());
+                    let _ = markban_core::view::view(&board);
+                    for id in board.docs.keys() {
+                        prop_assert!(markban_core::view::doc(&board, id).is_some());
+                    }
+                    let _ = markban_core::search(&board, &["a".to_string()]);
                 }
                 Err(e) => {
                     let line = e.to_string();
@@ -222,6 +272,20 @@ proptest! {
                 }
             }
         }
+    }
+
+    #[test]
+    fn link_extraction_never_panics(text in "[\\[\\]()`~#!<>\\\\ \\n.a/:-]{0,300}") {
+        for link in markban_core::links::extract_raw(&text) {
+            let _ = markban_core::links::resolve("docs", &link.target);
+        }
+        let _ = markban_core::links::headings(&text);
+        let _ = markban_core::links::heading_at(&text, 3);
+    }
+
+    #[test]
+    fn resolve_never_panics(dir in "(|cards|docs)", target in "\\PC{0,60}") {
+        let _ = markban_core::links::resolve(&dir, &target);
     }
 
     #[test]

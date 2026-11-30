@@ -165,6 +165,26 @@ pub enum Cmd {
     /// Add or remove board and lane rules.
     #[command(subcommand)]
     Rule(RuleCmd),
+    /// List the docs: one line per doc.
+    Docs {
+        /// Print the docs as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one doc (`doc <id>`), or add, edit, move or remove docs.
+    #[command(
+        args_conflicts_with_subcommands = true,
+        subcommand_precedence_over_arg = true
+    )]
+    Doc {
+        /// Doc id to show.
+        id: Option<String>,
+        /// Print the doc as JSON.
+        #[arg(long, requires = "id")]
+        json: bool,
+        #[command(subcommand)]
+        command: Option<DocCmd>,
+    },
     /// Create a board in the target directory (default: the current directory).
     Init {
         title: String,
@@ -201,7 +221,7 @@ pub enum Cmd {
         /// Address to listen on; keep it on loopback behind a reverse proxy.
         #[arg(long, value_name = "ADDR", default_value = markban_server::DEFAULT_LISTEN)]
         listen: String,
-        /// Most cards a board may hold after a change through the API.
+        /// Most cards plus docs a board may hold after a change through the API.
         #[arg(long, value_name = "N", default_value_t = markban_server::DEFAULT_MAX_CARDS)]
         max_cards: usize,
         /// Largest card file, in bytes, a change through the API may write.
@@ -330,6 +350,59 @@ pub enum RuleCmd {
         #[arg(short, long, value_name = "LANE")]
         lane: Option<String>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DocCmd {
+    /// Add a doc.
+    Add {
+        title: String,
+        /// Body text, or `-` to read it from stdin (`-d`, as `-b` is the global board).
+        #[arg(short = 'd', long, value_name = "TEXT")]
+        body: Option<String>,
+        /// Doc id (default: derived from the title).
+        #[arg(long)]
+        id: Option<String>,
+        #[command(flatten)]
+        position: DocPosition,
+    },
+    /// Change a doc's title or body.
+    Edit {
+        id: String,
+        #[arg(long)]
+        title: Option<String>,
+        /// Replace the body with TEXT, or `-` to read it from stdin.
+        #[arg(short = 'd', long, value_name = "TEXT")]
+        body: Option<String>,
+        /// Append a line to the body, or `-` to read it from stdin.
+        #[arg(long, value_name = "TEXT", conflicts_with = "body")]
+        append: Option<String>,
+        /// Refuse (exit 3) unless the doc still has this sha256, as `doc --json` printed it.
+        #[arg(long, value_name = "SHA256")]
+        if_unchanged: Option<String>,
+    },
+    /// Move a doc in the docs list.
+    Mv {
+        id: String,
+        #[command(flatten)]
+        position: DocPosition,
+    },
+    /// Remove a doc.
+    Rm { id: String },
+}
+
+/// Where a doc goes in the docs list; default is the end.
+#[derive(Debug, Args)]
+pub struct DocPosition {
+    /// Put the doc at the top.
+    #[arg(long, conflicts_with_all = ["before", "after"])]
+    pub top: bool,
+    /// Put the doc right before this doc.
+    #[arg(long, value_name = "ID", conflicts_with = "after")]
+    pub before: Option<String>,
+    /// Put the doc right after this doc.
+    #[arg(long, value_name = "ID")]
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]

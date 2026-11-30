@@ -31,7 +31,7 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> LoadError + '_ {
     }
 }
 
-/// What the `cards/` directory held.
+/// What the `cards/` (or `docs/`) directory held.
 #[derive(Debug, Default)]
 struct CardsRead {
     /// `(file name, bytes)` of every regular `*.md` file.
@@ -44,7 +44,26 @@ struct CardsRead {
     unreadable: Vec<(String, String)>,
 }
 
-/// Reads the `(name, path)` entries of `cards/`. Entries that vanish while reading are skipped.
+/// Reads the files of `dir/name` (`cards` or `docs`), and whether that directory is a symbolic
+/// link (then it is not read). A missing directory is empty.
+fn read_dir_files(dir: &Path, name: &str) -> Result<(CardsRead, bool), LoadError> {
+    let path = dir.join(name);
+    let is_link = is_symlink(&path);
+    if is_link || !path.is_dir() {
+        return Ok((CardsRead::default(), is_link));
+    }
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&path).map_err(io(&path))? {
+        let entry = entry.map_err(io(&path))?;
+        entries.push((
+            entry.file_name().to_string_lossy().into_owned(),
+            entry.path(),
+        ));
+    }
+    Ok((read_cards(entries)?, false))
+}
+
+/// Reads the `(name, path)` entries of `cards/` or `docs/`. Entries that vanish while reading are skipped.
 fn read_cards(mut entries: Vec<(String, PathBuf)>) -> Result<CardsRead, LoadError> {
     entries.sort();
     let mut read = CardsRead::default();
@@ -86,22 +105,23 @@ fn refuse_link(dir: &Path, rel: &str) -> Result<(), ApplyError> {
     Ok(())
 }
 
-fn symlink_diagnostic(file: impl Into<String>) -> Diagnostic {
+fn symlink_diagnostic(code: Code, file: impl Into<String>) -> Diagnostic {
     Diagnostic::new(
-        Code::W001,
+        code,
         file,
         None,
         "symbolic link ignored; markban never follows links, replace it with a regular file",
     )
 }
 
-/// Reads `board.md` and `cards/*.md` of `dir`, in sorted order, and checks the result.
+/// Reads `board.md`, `cards/*.md` and the optional `docs/*.md` of `dir`, in sorted order, and checks the result.
 ///
 /// Returns the board (`None` when `board.md` is missing or unusable) and all diagnostics from
 /// parsing and [`check`]. One bad card never stops the rest from loading. Symbolic links are
 /// never followed: one in `cards/` is reported as W001, `board.md` being one counts as missing and
 /// a `cards/` that is itself a link is reported as W001 and not read. A card that cannot be read
-/// is reported as E009 and its name stays taken.
+/// is reported as E009 and its name stays taken. `docs/` is optional and read the same way, but
+/// its problems (links, unreadable or non-UTF-8 files, bad names) are warnings W008.
 /// The tool-owned `.markban.lock` file is not part of the board and is never reported.
 ///
 /// # Errors
@@ -118,7 +138,7 @@ pub fn load(dir: &Path) -> Result<(Option<Board>, Vec<Diagnostic>), LoadError> {
             .as_ref()
             .is_some_and(|m| m.file_type().is_symlink())
         {
-            diagnostics.push(symlink_diagnostic("board.md"));
+            diagnostics.push(symlink_diagnostic(Code::W001, "board.md"));
             "board.md is a symbolic link and is not read; replace it with a regular file"
         } else {
             "board.md is missing; run in the board directory or create board.md"
@@ -128,43 +148,58 @@ pub fn load(dir: &Path) -> Result<(Option<Board>, Vec<Diagnostic>), LoadError> {
     }
     let board_md = std::fs::read(&board_path).map_err(io(&board_path))?;
 
-    let mut read = CardsRead::default();
-    let cards_dir = dir.join("cards");
-    let cards_is_link = is_symlink(&cards_dir);
-    if !cards_is_link && cards_dir.is_dir() {
-        let mut entries = Vec::new();
-        for entry in std::fs::read_dir(&cards_dir).map_err(io(&cards_dir))? {
-            let entry = entry.map_err(io(&cards_dir))?;
-            entries.push((
-                entry.file_name().to_string_lossy().into_owned(),
-                entry.path(),
-            ));
-        }
-        read = read_cards(entries)?;
-    }
+    let (mut read, cards_is_link) = read_dir_files(dir, "cards")?;
+    let (mut docs_read, docs_is_link) = read_dir_files(dir, "docs")?;
 
-    let (board, mut diagnostics) = Board::parse(&board_md, read.cards, read.ignored);
-    diagnostics.extend(
-        read.symlinks
-            .iter()
-            .map(|name| symlink_diagnostic(format!("cards/{name}"))),
+    let (board, mut diagnostics) = Board::parse_with_docs(
+        &board_md,
+        std::mem::take(&mut read.cards),
+        std::mem::take(&mut read.ignored),
+        std::mem::take(&mut docs_read.cards),
+        std::mem::take(&mut docs_read.ignored),
     );
-    diagnostics.extend(read.unreadable.iter().map(|(name, reason)| {
-        Diagnostic::new(
-            Code::E009,
-            format!("cards/{name}"),
-            None,
-            format!("cannot read file: {reason}"),
-        )
-    }));
+    for (code, name, part) in [
+        (Code::W001, "cards", &read),
+        (Code::W008, "docs", &docs_read),
+    ] {
+        diagnostics.extend(
+            part.symlinks
+                .iter()
+                .map(|file| symlink_diagnostic(code, format!("{name}/{file}"))),
+        );
+        // A card that cannot be read is an error, a doc a warning.
+        let code = if name == "cards" { Code::E009 } else { code };
+        diagnostics.extend(part.unreadable.iter().map(|(file, reason)| {
+            Diagnostic::new(
+                code,
+                format!("{name}/{file}"),
+                None,
+                format!("cannot read file: {reason}"),
+            )
+        }));
+    }
     if cards_is_link {
-        diagnostics.push(symlink_diagnostic("cards"));
+        diagnostics.push(symlink_diagnostic(Code::W001, "cards"));
+    }
+    if docs_is_link {
+        diagnostics.push(symlink_diagnostic(Code::W008, "docs"));
+    } else if dir.join("docs").exists() && !dir.join("docs").is_dir() {
+        diagnostics.push(Diagnostic::new(
+            Code::W008,
+            "docs",
+            None,
+            "docs is not a directory and is ignored; remove or rename this file",
+        ));
     }
     let board = board.map(|mut board| {
         board.taken.extend(read.symlinks);
         board
             .taken
             .extend(read.unreadable.into_iter().map(|(name, _)| name));
+        board.docs_taken.extend(docs_read.symlinks);
+        board
+            .docs_taken
+            .extend(docs_read.unreadable.into_iter().map(|(name, _)| name));
         board
     });
     if let Some(board) = &board {
@@ -189,7 +224,7 @@ pub enum ApplyError {
         source: std::io::Error,
     },
     #[error(
-        "'{path}' already exists on disk but is not a card the board could read; remove or rename it"
+        "'{path}' already exists on disk but is not a card or doc the board could read; remove or rename it"
     )]
     Exists { path: String },
 }
@@ -243,7 +278,7 @@ impl RunError {
             | Self::Locked { .. }
             | Self::Apply(ApplyError::Conflict { .. })
             | Self::Command {
-                source: CommandError::CardChanged { .. },
+                source: CommandError::CardChanged { .. } | CommandError::DocChanged { .. },
                 ..
             } => EXIT_CONTENDED,
             Self::PartiallyApplied { .. } => EXIT_PARTIAL,
@@ -328,6 +363,15 @@ fn sync_parent(path: &Path) {
 fn create_file(dir: &Path, rel: &str, bytes: &[u8]) -> Result<(), ApplyError> {
     let target = dir.join(rel);
     if let Some(parent) = target.parent() {
+        if parent.exists() && !parent.is_dir() {
+            let name = parent.strip_prefix(dir).map_or_else(
+                |_| parent.display().to_string(),
+                |p| p.display().to_string(),
+            );
+            return Err(io_err(rel)(std::io::Error::other(format!(
+                "{name} is not a directory; remove or rename that file"
+            ))));
+        }
         std::fs::create_dir_all(parent).map_err(io_err(rel))?;
     }
     let temp = write_temp(&target, rel, bytes)?;
@@ -575,15 +619,20 @@ fn apply_steps(
         written: written.to_vec(),
         error,
     };
-    if steps.iter().any(|s| s.path().starts_with("cards/")) {
-        refuse_link(dir, "cards").map_err(|e| fail(&[], e))?;
+    for name in ["cards", "docs"] {
+        if steps.iter().any(|s| {
+            s.path()
+                .strip_prefix(name)
+                .is_some_and(|r| r.starts_with('/'))
+        }) {
+            refuse_link(dir, name).map_err(|e| fail(&[], e))?;
+        }
     }
     // Check everything first, so a conflict normally writes nothing at all.
     for step in steps {
         let checked = match step {
             Step::Create { path, .. } => {
-                let name = path.strip_prefix("cards/").unwrap_or(path);
-                if present.iter().any(|t| t.eq_ignore_ascii_case(name)) {
+                if present.iter().any(|t| t.eq_ignore_ascii_case(path)) {
                     Err(ApplyError::Exists {
                         path: (*path).to_string(),
                     })
@@ -635,12 +684,20 @@ fn apply_boards(
     let (old, new) = (file_map(before), file_map(after));
     let board_at = board_placement(before, after);
     let steps = plan(&old, &new, &board_at);
-    // Everything that existed at load time, compared ignoring case on create.
-    let present: BTreeSet<String> = before
-        .taken
-        .iter()
-        .cloned()
-        .chain(before.cards.keys().map(|id| format!("{id}.md")))
+    // Every path that existed at load time, compared ignoring case on create.
+    let present: BTreeSet<String> = ["cards", "docs"]
+        .into_iter()
+        .zip([
+            (&before.taken, &before.cards),
+            (&before.docs_taken, &before.docs),
+        ])
+        .flat_map(|(dir, (taken, files))| {
+            taken
+                .iter()
+                .cloned()
+                .chain(files.keys().map(|id| format!("{id}.md")))
+                .map(move |name| format!("{dir}/{name}"))
+        })
         .collect();
     apply_steps(dir, &present, &steps, hook)
 }
@@ -706,6 +763,7 @@ fn apply_init_inner(dir: &Path, after: &Board, hook: Hook<'_>) -> Result<Vec<Str
         .map_err(io_err("."))
         .map_err(fail)?;
     refuse_link(dir, "cards").map_err(fail)?;
+    refuse_link(dir, "docs").map_err(fail)?;
     let cards = dir.join("cards");
     if let Ok(mut entries) = std::fs::read_dir(&cards)
         && entries.next().is_some()

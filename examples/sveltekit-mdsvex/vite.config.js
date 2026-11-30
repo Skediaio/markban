@@ -16,6 +16,12 @@ export default defineConfig({
     markban({ root: boardsRoot }),
     sveltekit({
       adapter: adapter({ pages: 'build', assets: 'build' }),
+      // The demo board's description links to its docs, which this example does not render.
+      prerender: {
+        handleHttpError: ({ path, message }) => {
+          if (!path.startsWith('/docs/')) throw new Error(message);
+        },
+      },
       extensions: ['.svelte', '.md'],
       preprocess: [
         vitePreprocess(),

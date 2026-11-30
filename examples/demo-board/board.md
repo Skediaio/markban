@@ -11,3 +11,5 @@ columns:
 ---
 
 The roadmap of markban itself, kept as a markban board.
+
+Start with [Scope](docs/scope.md), then the [Agreements](docs/agreements.md).

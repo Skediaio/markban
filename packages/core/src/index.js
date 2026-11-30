@@ -1,13 +1,13 @@
 /**
  * `@markban/core` for browsers and bundlers (Vite, webpack, ...). Call `await init()` once before
- * `parseBoard`, `card`, `check` or `search`. The `.wasm` file is located relative to this package
+ * `parseBoard`, `card`, `doc`, `check` or `search`. The `.wasm` file is located relative to this package
  * with `new URL(..., import.meta.url)`, which bundlers turn into an asset.
  * @module
  */
 import initWasm from '../wasm/markban_wasm.js';
 import { markReady, isReady } from './api.js';
 
-export { parseBoard, card, check, search } from './api.js';
+export { parseBoard, card, doc, check, search } from './api.js';
 
 /** @type {Promise<void>|null} */
 let loading = null;

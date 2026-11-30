@@ -6,6 +6,18 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Added
+
+- Board docs: optional `docs/<id>.md` files for product scope, business rules and working agreements
+  (frontmatter `title`, optional `order`, free Markdown), linked to cards and to each other with plain relative
+  Markdown links (`../cards/<id>.md`, `../docs/<id>.md#heading`). New commands `doc.add`, `doc.edit`, `doc.move`,
+  `doc.remove`; CLI `markban docs`, `markban doc <id>` and `markban doc add|edit|mv|rm`; `show` lists where a card
+  is referenced; `search` also finds docs. Warnings `W007` (link to a missing card or doc) and `W008` (bad entry
+  in `docs/` or a doc without title). Format version stays 0.1 (additive).
+- Viewer: a Board | Docs switch, key-doc pills under the board description, a Docs view (list and page) where links
+  to cards show as chips with their column and lane colour, "Referenced in" in the card dialog, and doc hits in
+  search.
+
 ## [0.9.0] - 2026-11-30
 
 ### Added

@@ -21,6 +21,8 @@ pub enum Code {
     W004,
     W005,
     W006,
+    W007,
+    W008,
 }
 
 impl Code {
@@ -42,15 +44,22 @@ impl Code {
             Self::W004 => "W004",
             Self::W005 => "W005",
             Self::W006 => "W006",
+            Self::W007 => "W007",
+            Self::W008 => "W008",
         }
     }
 
     #[must_use]
     pub const fn severity(self) -> Severity {
         match self {
-            Self::W001 | Self::W002 | Self::W003 | Self::W004 | Self::W005 | Self::W006 => {
-                Severity::Warning
-            }
+            Self::W001
+            | Self::W002
+            | Self::W003
+            | Self::W004
+            | Self::W005
+            | Self::W006
+            | Self::W007
+            | Self::W008 => Severity::Warning,
             _ => Severity::Error,
         }
     }

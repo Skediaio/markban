@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 use markban_core::search::SearchResults;
-use markban_core::view::BoardView;
+use markban_core::view::{Backlink, BoardView};
 use serde::{Deserialize, Serialize};
 
 /// One card with its description rendered to sanitised HTML.
@@ -22,6 +22,33 @@ pub struct CardDetail {
     pub labels: Vec<(String, String)>,
     /// `(name, colour)` of the lane the card is meant for (`for`); `None` without a valid one.
     pub for_lane: Option<(String, String)>,
+    /// The docs and then the other cards that link to this card, once per heading.
+    pub referenced_in: Vec<Backlink>,
+}
+
+/// One doc with its body rendered to sanitised HTML.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocDetail {
+    pub id: String,
+    pub title: String,
+    pub html: String,
+}
+
+/// The anchor of a heading or fragment: lower-case letters and digits, spaces and `-` as `-`,
+/// `_` kept, everything else dropped. Slugging a slug gives the slug back.
+#[must_use]
+pub fn slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.trim().chars() {
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+        } else if c == ' ' || c == '-' {
+            out.push('-');
+        } else if c == '_' {
+            out.push('_');
+        }
+    }
+    out
 }
 
 /// The current board.
@@ -36,6 +63,13 @@ pub async fn get_board() -> Result<BoardView, ServerFnError> {
 pub async fn get_card(id: String) -> Result<CardDetail, ServerFnError> {
     let state = crate::server::state().map_err(ServerFnError::new)?;
     state.card(&id).map_err(ServerFnError::new)
+}
+
+/// One doc by id, with its body rendered to sanitised HTML.
+#[server]
+pub async fn get_doc(id: String) -> Result<DocDetail, ServerFnError> {
+    let state = crate::server::state().map_err(ServerFnError::new)?;
+    state.doc(&id).map_err(ServerFnError::new)
 }
 
 /// Long poll: returns `(revision, board, card revisions)` as soon as the board's revision differs from `since`,

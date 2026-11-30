@@ -158,6 +158,46 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lane: Option<String>,
     },
+    /// Adds a doc (`docs/<id>.md`). Positions use doc ids and sort within the docs list.
+    #[serde(rename = "doc.add")]
+    DocAdd {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        top: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+    },
+    #[serde(rename = "doc.edit")]
+    DocEdit {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        append: Option<String>,
+        /// Optimistic check: the SHA-256 (hex) of the doc file as last read.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        if_unchanged: Option<String>,
+    },
+    #[serde(rename = "doc.move")]
+    DocMove {
+        id: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        top: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+    },
+    #[serde(rename = "doc.remove")]
+    DocRemove { id: String },
 }
 
 impl Command {
@@ -171,7 +211,7 @@ impl Command {
     }
 }
 
-/// What a command touched: the card or column id, or the board title for `board.init`.
+/// What a command touched: the card, doc, column or lane id, or the board title for `board.init`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Outcome {
     pub id: String,
@@ -236,6 +276,20 @@ pub enum CommandError {
     CardChanged { id: String },
     #[error("card '{id}' has no valid frontmatter (E006); fix the file by hand first")]
     CardBroken { id: String },
+    #[error("no doc '{0}'; doc ids are the file names in docs/ without .md")]
+    UnknownDoc(String),
+    #[error("doc '{0}' already exists; leave out `id` to get a free one")]
+    DocExists(String),
+    #[error(
+        "doc '{id}' changed since it was read (`if_unchanged` does not match); show it again and retry"
+    )]
+    DocChanged { id: String },
+    #[error("doc '{id}' has no valid frontmatter (W008); fix the file by hand first")]
+    DocBroken { id: String },
+    #[error(
+        "anchor doc '{0}' has no valid `order`; anchor on a doc that has one, or add to the end"
+    )]
+    DocAnchorUnordered(String),
     #[error("board.init needs a directory without board.md; this board already exists")]
     AlreadyInitialised,
     #[error(transparent)]
@@ -507,6 +561,55 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
         Command::LaneRemove { lane, move_to } => lane_remove(board, lane, move_to.as_deref())?,
         Command::RuleAdd { text, lane } => rule_add(board, text, lane.as_deref())?,
         Command::RuleRemove { text, lane } => rule_remove(board, text, lane.as_deref())?,
+        Command::DocAdd {
+            title,
+            body,
+            id,
+            top,
+            before,
+            after,
+        } => {
+            let pos = position(*top, before.as_ref(), after.as_ref())?;
+            doc_add(board, title, body.as_deref(), id.as_deref(), pos)?
+        }
+        Command::DocEdit {
+            id,
+            title,
+            body,
+            append,
+            if_unchanged,
+        } => {
+            doc_edit(
+                board,
+                id,
+                &DocEditParams {
+                    title: title.as_deref(),
+                    body: body.as_deref(),
+                    append: append.as_deref(),
+                },
+                if_unchanged.as_deref(),
+            )?;
+            id.clone()
+        }
+        Command::DocMove {
+            id,
+            top,
+            before,
+            after,
+        } => {
+            let pos = position(*top, before.as_ref(), after.as_ref())?.ok_or_else(|| {
+                CommandError::Invalid("nothing to do: give one of `top`, `before`, `after`".into())
+            })?;
+            doc_move(board, id, &pos)?;
+            id.clone()
+        }
+        Command::DocRemove { id } => {
+            board
+                .docs
+                .remove(id)
+                .ok_or_else(|| CommandError::UnknownDoc(flat(id)))?;
+            id.clone()
+        }
     };
     Ok(Outcome { id })
 }
@@ -541,9 +644,12 @@ impl Board {
         }
         Ok(Self {
             board: file,
-            cards: std::collections::BTreeMap::new(),
+            cards: BTreeMap::new(),
             ignored: Vec::new(),
             taken: BTreeSet::new(),
+            docs: BTreeMap::new(),
+            docs_ignored: Vec::new(),
+            docs_taken: BTreeSet::new(),
         })
     }
 }
@@ -770,9 +876,35 @@ fn allocate(
     pos: &Position,
 ) -> Result<Option<Decimal>, CommandError> {
     let cards = column_cards(board, column, Some(subject));
-    let mut ordered = cards.iter().filter_map(|c| c.1.as_ref());
+    allocate_in(
+        &cards,
+        subject,
+        pos,
+        |anchor| match board.cards.get(anchor) {
+            None => CommandError::UnknownCard(flat(anchor)),
+            Some(card) if card.is_archived() => CommandError::AnchorArchived(anchor.to_string()),
+            Some(card) => CommandError::AnchorElsewhere {
+                anchor: anchor.to_string(),
+                column: card_column(card).unwrap_or_default(),
+                wanted: column.to_string(),
+            },
+        },
+        |anchor| CommandError::AnchorUnordered(anchor.to_string()),
+    )
+}
+
+/// The order for `subject` at `pos` among `items` (already in sort order, without `subject`).
+/// `not_listed` explains an anchor that is not among `items`, `unordered` one without `order`.
+fn allocate_in(
+    items: &[(String, Option<Decimal>)],
+    subject: &str,
+    pos: &Position,
+    not_listed: impl Fn(&str) -> CommandError,
+    unordered: impl Fn(&str) -> CommandError,
+) -> Result<Option<Decimal>, CommandError> {
+    let mut ordered = items.iter().filter_map(|c| c.1.as_ref());
     let anchor = match pos {
-        Position::End if cards.iter().any(|c| c.1.is_none()) => return Ok(None),
+        Position::End if items.iter().any(|c| c.1.is_none()) => return Ok(None),
         Position::End => {
             return Ok(Some(order::end(subject, ordered.next_back())?));
         }
@@ -782,23 +914,15 @@ fn allocate(
     if anchor == subject {
         return Err(CommandError::AnchorIsSelf(anchor.clone()));
     }
-    let Some(at) = cards.iter().position(|c| &c.0 == anchor) else {
-        return Err(match board.cards.get(anchor) {
-            None => CommandError::UnknownCard(flat(anchor)),
-            Some(card) if card.is_archived() => CommandError::AnchorArchived(anchor.clone()),
-            Some(card) => CommandError::AnchorElsewhere {
-                anchor: anchor.clone(),
-                column: card_column(card).unwrap_or_default(),
-                wanted: column.to_string(),
-            },
-        });
+    let Some(at) = items.iter().position(|c| &c.0 == anchor) else {
+        return Err(not_listed(anchor));
     };
-    let anchor_order = cards
+    let anchor_order = items
         .get(at)
         .and_then(|c| c.1.as_ref())
-        .ok_or_else(|| CommandError::AnchorUnordered(anchor.clone()))?;
+        .ok_or_else(|| unordered(anchor))?;
     let neighbour =
-        |index: Option<usize>| index.and_then(|i| cards.get(i)).and_then(|c| c.1.as_ref());
+        |index: Option<usize>| index.and_then(|i| items.get(i)).and_then(|c| c.1.as_ref());
     Ok(Some(match pos {
         Position::Before(_) => match neighbour(at.checked_sub(1)) {
             Some(prev) => order::between(subject, prev, anchor_order)?,
@@ -1088,18 +1212,172 @@ fn card_edit(
         card.body = body_of(description, eol);
     }
     if let Some(line) = append {
-        let line = with_eol(line, eol);
-        if card.body.trim().is_empty() {
-            card.body = format!("{eol}{line}{eol}");
-        } else {
-            if !card.body.ends_with('\n') {
-                card.body.push_str(eol);
-            }
-            card.body.push_str(&line);
-            card.body.push_str(eol);
-        }
+        append_body(card, &with_eol(line, eol), eol);
     }
     Ok(())
+}
+
+// ---- docs ----
+
+/// Docs except `exclude`, in docs-list order, with their valid order.
+fn doc_items(board: &Board, exclude: Option<&str>) -> Vec<(String, Option<Decimal>)> {
+    board
+        .docs_in_order()
+        .into_iter()
+        .filter(|(id, _)| Some(*id) != exclude)
+        .map(|(id, order)| (id.to_string(), order))
+        .collect()
+}
+
+/// The order for doc `subject` at `pos` in the docs list.
+fn allocate_doc(
+    board: &Board,
+    subject: &str,
+    pos: &Position,
+) -> Result<Option<Decimal>, CommandError> {
+    allocate_in(
+        &doc_items(board, Some(subject)),
+        subject,
+        pos,
+        |anchor| CommandError::UnknownDoc(flat(anchor)),
+        |anchor| CommandError::DocAnchorUnordered(anchor.to_string()),
+    )
+}
+
+/// Doc ids `markban doc <id>` cannot show, because they are subcommand names.
+const RESERVED_DOC_IDS: [&str; 5] = ["add", "edit", "mv", "rm", "help"];
+
+fn doc_add(
+    board: &mut Board,
+    title: &str,
+    body: Option<&str>,
+    id: Option<&str>,
+    pos: Option<Position>,
+) -> Result<String, CommandError> {
+    one_line("title", title)?;
+    let id = match id {
+        Some(id) if !is_valid_id(id) || id.len() > MAX_ID_LEN => {
+            return Err(CommandError::Invalid(format!(
+                "'{}' is not a valid id; use lowercase letters, digits and single '-', at most {MAX_ID_LEN} characters",
+                flat(id)
+            )));
+        }
+        Some(id) if RESERVED_DOC_IDS.contains(&id) => {
+            return Err(CommandError::Invalid(format!(
+                "'{id}' is reserved for the CLI (add, edit, mv, rm, help); pick another doc id"
+            )));
+        }
+        Some(id) if board.doc_id_taken(id) => {
+            return Err(CommandError::DocExists(id.to_string()));
+        }
+        Some(id) => id.to_string(),
+        None => {
+            let base = if title.chars().any(|c| c.is_ascii_alphanumeric()) {
+                slug(title)
+            } else {
+                "doc".to_string()
+            };
+            unique_id(&base, Some(MAX_ID_LEN), |c| {
+                RESERVED_DOC_IDS.contains(&c) || board.doc_id_taken(c)
+            })?
+        }
+    };
+    let order = allocate_doc(board, &id, &pos.unwrap_or(Position::End))?;
+    let mut doc = CardFile::parse(&id, "---\n---\n");
+    set(&mut doc, "title", title)?;
+    set_order(&mut doc, order.as_ref())?;
+    doc.body = body_of(body.unwrap_or(""), "\n");
+    board.docs.insert(id.clone(), doc);
+    Ok(id)
+}
+
+fn doc_move(board: &mut Board, id: &str, pos: &Position) -> Result<(), CommandError> {
+    let doc = board
+        .docs
+        .get(id)
+        .ok_or_else(|| CommandError::UnknownDoc(flat(id)))?;
+    if doc.frontmatter.is_none() {
+        return Err(CommandError::DocBroken { id: id.to_string() });
+    }
+    let order = allocate_doc(board, id, pos)?;
+    let doc = board
+        .docs
+        .get_mut(id)
+        .ok_or_else(|| CommandError::UnknownDoc(flat(id)))?;
+    set_order(doc, order.as_ref())
+}
+
+/// The fields `doc.edit` can change.
+struct DocEditParams<'a> {
+    title: Option<&'a str>,
+    body: Option<&'a str>,
+    append: Option<&'a str>,
+}
+
+fn doc_edit(
+    board: &mut Board,
+    id: &str,
+    params: &DocEditParams<'_>,
+    if_unchanged: Option<&str>,
+) -> Result<(), CommandError> {
+    let DocEditParams {
+        title,
+        body,
+        append,
+    } = *params;
+    if title.is_none() && body.is_none() && append.is_none() {
+        return Err(CommandError::Invalid(
+            "nothing to change: give `title`, `body` and/or `append`".into(),
+        ));
+    }
+    if let Some(title) = title {
+        one_line("title", title)?;
+    }
+    if let Some(expected) = if_unchanged
+        && (expected.len() != 64 || !expected.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(CommandError::Invalid(
+            "`if_unchanged` must be the 64 hex digit sha256 of the doc, as `markban doc <id> --json` prints it"
+                .into(),
+        ));
+    }
+    let doc = board
+        .docs
+        .get_mut(id)
+        .ok_or_else(|| CommandError::UnknownDoc(flat(id)))?;
+    if let Some(expected) = if_unchanged
+        && !crate::sha256_hex(&doc.to_bytes()).eq_ignore_ascii_case(expected)
+    {
+        return Err(CommandError::DocChanged { id: id.to_string() });
+    }
+    let eol = doc
+        .frontmatter
+        .as_ref()
+        .ok_or_else(|| CommandError::DocBroken { id: id.to_string() })?
+        .dominant_eol();
+    if let Some(title) = title {
+        set(doc, "title", title)?;
+    }
+    if let Some(body) = body {
+        doc.body = body_of(body, eol);
+    }
+    if let Some(line) = append {
+        append_body(doc, &with_eol(line, eol), eol);
+    }
+    Ok(())
+}
+
+/// Adds `line` (already with `eol` line breaks) at the end of the body.
+fn append_body(file: &mut CardFile, line: &str, eol: &str) {
+    if file.body.trim().is_empty() {
+        file.body = format!("{eol}{line}{eol}");
+    } else {
+        if !file.body.ends_with('\n') {
+            file.body.push_str(eol);
+        }
+        file.body.push_str(line);
+        file.body.push_str(eol);
+    }
 }
 
 // ---- lanes ----

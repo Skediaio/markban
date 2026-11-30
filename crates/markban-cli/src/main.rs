@@ -7,12 +7,15 @@ mod cli;
 mod remote;
 
 use clap::Parser;
-use cli::{BoardCmd, Cli, Cmd, ColCmd, LaneCmd, Position, RuleCmd, ServerCmd, UserCmd};
+use cli::{
+    BoardCmd, Cli, Cmd, ColCmd, DocCmd, DocPosition, LaneCmd, Position, RuleCmd, ServerCmd, UserCmd,
+};
 use markban_core::Command;
 use markban_core::diagnostic::Severity;
 use markban_core::fs::{self, RunError};
+use markban_core::links::RefKind;
 use markban_core::search::SearchResults;
-use markban_core::view::{self, BoardView, CardDetail, CardSummary, LaneView};
+use markban_core::view::{self, Backlink, BoardView, CardDetail, CardSummary, DocDetail, LaneView};
 use markban_server::access;
 use remote::{Remote, RemoteError};
 use std::io::Write;
@@ -261,6 +264,20 @@ impl Target {
         }
     }
 
+    fn doc(&self, id: &str) -> Result<DocDetail, Fail> {
+        match self {
+            Self::Local(dir) => {
+                let (board, _) = load(&discover(dir.as_deref())?)?;
+                view::doc(&board, id).ok_or_else(|| {
+                    Fail::from(format!(
+                        "no doc '{id}'; doc ids are the file names in docs/ without .md"
+                    ))
+                })
+            }
+            Self::Remote(remote) => Ok(remote.doc(id)?),
+        }
+    }
+
     /// The hits of a full-board search, with the board title (for the `board …` line; the
     /// title costs one extra view request in remote mode, so only when the board matched).
     fn search(&self, terms: &[String]) -> Result<(SearchResults, Option<String>), Fail> {
@@ -439,6 +456,17 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
         Cmd::Lane(lane) => one(lane_command(lane))?,
         Cmd::Rule(rule) => one(rule_command(rule))?,
         Cmd::About { lane } => emit(&render_about(&target.view()?, lane.as_deref())?),
+        Cmd::Docs { json } => docs(&target.view()?, json)?,
+        Cmd::Doc { id, json, command } => match (command, id) {
+            (Some(command), _) => one(doc_command(command)?)?,
+            (None, Some(id)) => show_doc(&target.doc(&id)?, json)?,
+            (None, None) => {
+                return Err(Fail {
+                    message: "doc needs an id or a subcommand: markban doc <id>, or doc add|edit|mv|rm; list ids with `markban docs`".to_string(),
+                    code: EXIT_USAGE,
+                });
+            }
+        },
         Cmd::Init { title, columns } => {
             let init = [Command::BoardInit { title, columns }];
             match target {
@@ -496,6 +524,47 @@ fn rule_command(rule: RuleCmd) -> Command {
         RuleCmd::Add { text, lane } => Command::RuleAdd { text, lane },
         RuleCmd::Rm { text, lane } => Command::RuleRemove { text, lane },
     }
+}
+
+fn doc_command(doc: DocCmd) -> Result<Command, Fail> {
+    Ok(match doc {
+        DocCmd::Add {
+            title,
+            body,
+            id,
+            position: DocPosition { top, before, after },
+        } => Command::DocAdd {
+            title,
+            body: text_arg(body)?,
+            id,
+            top,
+            before,
+            after,
+        },
+        DocCmd::Edit {
+            id,
+            title,
+            body,
+            append,
+            if_unchanged,
+        } => Command::DocEdit {
+            id,
+            title,
+            body: text_arg(body)?,
+            append: text_arg(append)?,
+            if_unchanged,
+        },
+        DocCmd::Mv {
+            id,
+            position: DocPosition { top, before, after },
+        } => Command::DocMove {
+            id,
+            top,
+            before,
+            after,
+        },
+        DocCmd::Rm { id } => Command::DocRemove { id },
+    })
 }
 
 fn lane_command(lane: LaneCmd) -> Command {
@@ -668,6 +737,9 @@ fn render_ls(view: &BoardView, filter: &LsFilter<'_>) -> Result<String, Fail> {
             None => "rules: markban about\n".to_string(),
         });
     }
+    if !view.docs.is_empty() {
+        out.push_str("docs: markban docs\n");
+    }
     Ok(out)
 }
 
@@ -712,6 +784,54 @@ fn render_about(view: &BoardView, lane: Option<&str>) -> Result<String, Fail> {
     Ok(out)
 }
 
+/// `Referenced in:` and one `<kind> <id>  <title>[ › <heading>]` line per backlink.
+fn push_backlinks(out: &mut String, links: &[Backlink]) {
+    if links.is_empty() {
+        return;
+    }
+    out.push_str("\nReferenced in:\n");
+    for link in links {
+        let kind = match link.source_kind {
+            RefKind::Card => "card",
+            RefKind::Doc => "doc",
+        };
+        out.push_str(&format!("{kind} {}  {}", link.id, link.title));
+        if let Some(heading) = &link.heading {
+            out.push_str(&format!(" \u{203a} {heading}"));
+        }
+        out.push('\n');
+    }
+}
+
+fn docs(board_view: &BoardView, json: bool) -> Result<(), Fail> {
+    if json {
+        emit_json(&json_line(&board_view.docs)?);
+        return Ok(());
+    }
+    let mut out = String::new();
+    for doc in &board_view.docs {
+        out.push_str(&format!("{}  {}\n", doc.id, doc.title));
+    }
+    emit(&out);
+    Ok(())
+}
+
+fn show_doc(doc: &DocDetail, json: bool) -> Result<(), Fail> {
+    if json {
+        emit_json(&json_line(doc)?);
+        return Ok(());
+    }
+    let mut out = format!("{}  {}\n", doc.id, doc.title);
+    if !doc.body.is_empty() {
+        out.push('\n');
+        out.push_str(&doc.body);
+        out.push('\n');
+    }
+    push_backlinks(&mut out, &doc.referenced_in);
+    emit(&out);
+    Ok(())
+}
+
 fn show(card: &CardDetail, json: bool) -> Result<(), Fail> {
     if json {
         emit_json(&json_line(card)?);
@@ -737,6 +857,7 @@ fn show(card: &CardDetail, json: bool) -> Result<(), Fail> {
         out.push_str(&card.description);
         out.push('\n');
     }
+    push_backlinks(&mut out, &card.referenced_in);
     emit(&out);
     Ok(())
 }
@@ -771,7 +892,10 @@ fn search(results: &SearchResults, board_title: Option<&str>, json: bool) -> Res
 /// `<n> hit(s)`, then the cards in `ls` order (archived ones flagged, with a description
 /// snippet line when a term matched the description), then the columns, then the board.
 fn render_search(results: &SearchResults, board_title: Option<&str>) -> String {
-    let hits = results.cards.len() + results.columns.len() + usize::from(results.board);
+    let hits = results.cards.len()
+        + results.columns.len()
+        + results.docs.len()
+        + usize::from(results.board);
     let mut out = format!("{hits} hit(s)\n");
     for card in &results.cards {
         out.push_str(&format!(
@@ -790,6 +914,16 @@ fn render_search(results: &SearchResults, board_title: Option<&str>) -> String {
     }
     for column in &results.columns {
         out.push_str(&format!("column {}  {}\n", column.id, column.name));
+    }
+    for doc in &results.docs {
+        out.push_str(&format!("doc {}  {}", doc.id, doc.title));
+        if let Some(heading) = &doc.heading {
+            out.push_str(&format!(" \u{203a} {heading}"));
+        }
+        out.push('\n');
+        if let Some(snippet) = &doc.snippet {
+            out.push_str(&format!("  :{}: {}\n", snippet.line, snippet.text));
+        }
     }
     if let Some(title) = board_title.filter(|_| results.board) {
         out.push_str(&format!("board  {title}\n"));

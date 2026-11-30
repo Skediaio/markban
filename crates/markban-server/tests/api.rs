@@ -19,6 +19,7 @@ fn endpoints(id: &str) -> Vec<(&'static str, String, Option<&'static str>)> {
     vec![
         ("GET", format!("/api/boards/{id}"), None),
         ("GET", format!("/api/boards/{id}/cards/first"), None),
+        ("GET", format!("/api/boards/{id}/docs/first"), None),
         ("GET", format!("/api/boards/{id}/search?q=x"), None),
         ("POST", format!("/api/boards/{id}/run"), Some(ADD)),
         ("GET", format!("/api/boards/{id}/log"), None),
@@ -160,7 +161,7 @@ fn star_reaches_every_board_including_new_ones() {
     for (method, path, body) in endpoints("later") {
         let r = send(&f, method, &path, Some(&f.admin), body);
         assert!(
-            r.status < 300 || path.contains("/cards/"),
+            r.status < 300 || path.contains("/cards/") || path.contains("/docs/"),
             "{method} {path}: {}",
             r.body
         );
@@ -218,6 +219,11 @@ fn hostile_board_and_card_ids_are_404() {
         "/api/boards/acme/cards/%ff",
         "/api/boards/acme/../other",
         "/api/boards/acme/cards/a/b",
+        "/api/boards/acme/docs/..",
+        "/api/boards/acme/docs/..%2fboard",
+        "/api/boards/acme/docs/%2e%2e%2f%2e%2e%2faccess",
+        "/api/boards/acme/docs/%ff",
+        "/api/boards/acme/docs/a/b",
         "/api/../access.toml",
         "/access.toml",
         "/boards/acme/board.md",
@@ -338,6 +344,44 @@ fn view_and_card_match_the_core() {
     assert_eq!(
         r.json()["error"],
         "no card 'nope'; card ids are the file names in cards/ without .md"
+    );
+}
+
+#[test]
+fn a_doc_is_served_with_its_backlinks() {
+    let f = Fixture::new();
+    let r = f.post(
+        "/api/boards/acme/run",
+        Some(&f.anna),
+        r###"[{"cmd":"card.add","title":"Refund","description":"See [rules](../docs/rules.md)."},{"cmd":"doc.add","title":"Rules","body":"## Refunds\n\n[Refund](../cards/refund.md)"}]"###,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = f.get("/api/boards/acme/docs/rules", Some(&f.anna));
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (board, _) = markban_core::fs::load(&f.board("acme")).unwrap();
+    let board = board.unwrap();
+    let doc = markban_core::view::doc(&board, "rules").unwrap();
+    assert_eq!(r.body, serde_json::to_string(&doc).unwrap());
+    assert_eq!(r.json()["referenced_in"][0]["id"], "refund");
+    // The board view and a search carry the docs.
+    let v = f.get("/api/boards/acme", Some(&f.anna)).json();
+    assert_eq!(v["docs"][0]["id"], "rules");
+    let v = f
+        .get("/api/boards/acme/search?q=refunds", Some(&f.anna))
+        .json();
+    assert_eq!(v["docs"][0]["id"], "rules");
+
+    let r = f.get("/api/boards/acme/docs/nope", Some(&f.anna));
+    assert_eq!(r.status, 404);
+    assert_eq!(
+        r.json()["error"],
+        "no doc 'nope'; doc ids are the file names in docs/ without .md"
+    );
+    // Same access rules as cards: no token, or a board the user may not use.
+    assert_eq!(f.get("/api/boards/acme/docs/rules", None).status, 401);
+    assert_eq!(
+        f.get("/api/boards/other/docs/rules", Some(&f.anna)).status,
+        404
     );
 }
 

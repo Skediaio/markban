@@ -275,7 +275,7 @@ fn ls_on_demo_board_is_exact() {
     assert_eq!(o.code, 0, "{}", o.stderr);
     assert_eq!(
         o.stdout,
-        "# Markban roadmap\n## Backlog (backlog) 0\n## Doing (doing) 0\n## Done (done) 3\n0001-spec-draft  Write spec v0.1\n0002-parser  Core library and CLI\n0003-board-ui  Read-only board viewer\n1 archived card(s); markban ls --archived\n"
+        "# Markban roadmap\n## Backlog (backlog) 0\n## Doing (doing) 0\n## Done (done) 3\n0001-spec-draft  Write spec v0.1\n0002-parser  Core library and CLI\n0003-board-ui  Read-only board viewer\n1 archived card(s); markban ls --archived\ndocs: markban docs\n"
     );
     let archived = mb(&demo(), &["ls", "--archived"]);
     assert_eq!(archived.code, 0, "{}", archived.stderr);
@@ -426,7 +426,7 @@ fn show_prints_card_and_json() {
     assert_eq!(o.code, 0);
     assert_eq!(
         o.stdout,
-        "0001-spec-draft  Write spec v0.1\ncolumn: done\n\nThe format in `spec/SPEC.md`, chosen after the experiments in `research/format-experiments`.\n"
+        "0001-spec-draft  Write spec v0.1\ncolumn: done\n\nThe format in `spec/SPEC.md`, chosen after the experiments in `research/format-experiments`.\n\nReferenced in:\ndoc scope  Scope \u{203a} In scope\n"
     );
     let o = mb(&demo(), &["show", "0001-spec-draft", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&o.stdout).unwrap();
@@ -977,4 +977,85 @@ fn rules_about_and_the_ls_hint() {
         mb(dir.path(), &["rule", "add", ""]).stderr,
         "error: rule text must not be empty\n"
     );
+}
+
+#[test]
+fn docs_list_show_search_and_the_ls_hint() {
+    let dir = init_board();
+    assert_eq!(ok(dir.path(), &["docs"]), "");
+    assert!(!ok(dir.path(), &["ls"]).contains("docs:"));
+    ok(dir.path(), &["add", "Refund"]);
+    assert_eq!(
+        ok(
+            dir.path(),
+            &[
+                "doc",
+                "add",
+                "Business rules",
+                "-d",
+                "## Refunds\n\nSee [Refund](../cards/refund.md)."
+            ]
+        ),
+        "business-rules\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["doc", "add", "Glossary", "--top"]),
+        "glossary\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["docs"]),
+        "glossary  Glossary\nbusiness-rules  Business rules\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["doc", "business-rules"]),
+        "business-rules  Business rules\n\n## Refunds\n\nSee [Refund](../cards/refund.md).\n"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&ok(dir.path(), &["doc", "business-rules", "--json"])).unwrap();
+    assert_eq!(json["title"], "Business rules");
+    assert_eq!(json["references"][0]["id"], "refund");
+    // A card shows where it is referenced.
+    ok(
+        dir.path(),
+        &[
+            "doc",
+            "edit",
+            "glossary",
+            "--append",
+            "[x](../cards/refund.md)",
+        ],
+    );
+    assert_eq!(
+        ok(dir.path(), &["show", "refund"]),
+        "refund  Refund\ncolumn: todo\n\nReferenced in:\ndoc glossary  Glossary\ndoc business-rules  Business rules \u{203a} Refunds\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["search", "refunds"]),
+        "1 hit(s)\ndoc business-rules  Business rules \u{203a} Refunds\n  :1: ## Refunds\n"
+    );
+    assert!(
+        ok(dir.path(), &["ls"]).ends_with("\ndocs: markban docs\n"),
+        "hint"
+    );
+    // Moving, removing and the errors.
+    assert_eq!(
+        ok(
+            dir.path(),
+            &["doc", "mv", "glossary", "--after", "business-rules"]
+        ),
+        "glossary\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["docs"]),
+        "business-rules  Business rules\nglossary  Glossary\n"
+    );
+    let bad = mb(dir.path(), &["doc", "nope"]);
+    assert_eq!(bad.code, 1);
+    assert!(
+        bad.stderr.starts_with("error: no doc 'nope'"),
+        "{}",
+        bad.stderr
+    );
+    assert_eq!(ok(dir.path(), &["doc", "rm", "glossary"]), "glossary\n");
+    assert_eq!(mb(dir.path(), &["doc"]).code, 2);
 }

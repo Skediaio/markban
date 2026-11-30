@@ -5,6 +5,8 @@ use crate::frontmatter::{
     Frontmatter, FrontmatterError, ValueError, format_value, key_line, line_number, parse_value,
     rewrite_line, strip_eol,
 };
+use crate::order::Decimal;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use thiserror::Error;
@@ -662,6 +664,10 @@ impl fmt::Display for CardFile {
     }
 }
 
+/// A doc file (`docs/<id>.md`): the same shape as a card, so it parses and writes losslessly
+/// the same way.
+pub type DocFile = CardFile;
+
 /// A whole board held in memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
@@ -673,14 +679,20 @@ pub struct Board {
     /// Names in `cards/` that no card in `cards` accounts for (ignored entries, files that are
     /// not UTF-8, symbolic links): an id whose `<id>.md` is among them is not free.
     pub taken: BTreeSet<String>,
+    /// Docs by id (the file name in `docs/` without `.md`), sorted.
+    pub docs: BTreeMap<String, DocFile>,
+    /// Names in `docs/` that are not `<id>.md` (reported as W008).
+    pub docs_ignored: Vec<String>,
+    /// Names in `docs/` that no doc in `docs` accounts for, like [`Board::taken`].
+    pub docs_taken: BTreeSet<String>,
 }
 
-fn utf8_diagnostic(file: &str, bytes: &[u8]) -> Option<Diagnostic> {
+fn utf8_diagnostic(code: Code, file: &str, bytes: &[u8]) -> Option<Diagnostic> {
     let error = std::str::from_utf8(bytes).err()?;
     let valid = bytes.get(..error.valid_up_to()).unwrap_or(&[]);
     let line = valid.iter().filter(|&&b| b == b'\n').count() + 1;
     Some(Diagnostic::new(
-        Code::E009,
+        code,
         file,
         u32::try_from(line).ok(),
         format!(
@@ -688,6 +700,39 @@ fn utf8_diagnostic(file: &str, bytes: &[u8]) -> Option<Diagnostic> {
             error.valid_up_to()
         ),
     ))
+}
+
+/// Splits `(file name, bytes)` entries of `cards/` or `docs/` into parsed files (by id), the
+/// names that are not `.md` files, the names of files that are not UTF-8 and their diagnostics
+/// (`code`, file `dir/name`).
+fn parse_files(
+    dir: &str,
+    code: Code,
+    entries: Vec<(String, Vec<u8>)>,
+    ignored: &mut Vec<String>,
+    taken: &mut BTreeSet<String>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> BTreeMap<String, CardFile> {
+    let mut files = BTreeMap::new();
+    for (name, bytes) in entries {
+        let Some(id) = name.strip_suffix(".md") else {
+            ignored.push(name);
+            continue;
+        };
+        match std::str::from_utf8(&bytes) {
+            Ok(text) => {
+                files.insert(id.to_string(), CardFile::parse(id, text));
+            }
+            Err(_) => {
+                taken.insert(name.clone());
+                diagnostics.extend(utf8_diagnostic(code, &format!("{dir}/{name}"), &bytes));
+            }
+        }
+    }
+    ignored.sort();
+    ignored.dedup();
+    taken.extend(ignored.iter().cloned());
+    files
 }
 
 impl Board {
@@ -701,45 +746,103 @@ impl Board {
             || self.taken.iter().any(|t| t.eq_ignore_ascii_case(&file))
     }
 
-    /// Builds a board from in-memory files. Tolerant: whatever parses is kept, problems come
-    /// back as diagnostics (E001 for `board.md`, E009 for files that are not UTF-8).
-    ///
-    /// `cards` are `(file name, bytes)`; names ending in `.md` become cards, others are
-    /// ignored (W001). `ignored` lists extra names the caller already skipped, such as
-    /// directories. Semantic problems are found by [`crate::check`].
+    /// Whether a doc with this id exists, or its file name is occupied on disk by something the
+    /// board could not load. Compared ignoring ASCII case, like [`Board::id_taken`].
+    #[must_use]
+    pub fn doc_id_taken(&self, id: &str) -> bool {
+        let file = format!("{id}.md");
+        self.docs.keys().any(|d| d.eq_ignore_ascii_case(id))
+            || self
+                .docs_taken
+                .iter()
+                .any(|t| t.eq_ignore_ascii_case(&file))
+    }
+
+    /// The doc ids in docs-list order (spec section 10): docs with a valid `order` ascending,
+    /// ties by id, then docs without one by id; each with its valid `order`.
+    #[must_use]
+    pub fn docs_in_order(&self) -> Vec<(&str, Option<Decimal>)> {
+        let mut docs: Vec<(&str, Option<Decimal>)> = self
+            .docs
+            .iter()
+            .map(|(id, doc)| {
+                let order = doc
+                    .get("order")
+                    .and_then(Result::ok)
+                    .and_then(|o| Decimal::parse(&o));
+                (id.as_str(), order)
+            })
+            .collect();
+        docs.sort_by(|a, b| match (&a.1, &b.1) {
+            (Some(x), Some(y)) => x.cmp(y).then_with(|| a.0.cmp(b.0)),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => a.0.cmp(b.0),
+        });
+        docs
+    }
+
+    /// Whether a card with this exact id exists, or an unreadable file of that name does.
+    #[must_use]
+    pub fn card_exists(&self, id: &str) -> bool {
+        self.cards.contains_key(id) || self.taken.contains(&format!("{id}.md"))
+    }
+
+    /// Whether a doc with this exact id exists, or an unreadable file of that name does.
+    #[must_use]
+    pub fn doc_exists(&self, id: &str) -> bool {
+        self.docs.contains_key(id) || self.docs_taken.contains(&format!("{id}.md"))
+    }
+
+    /// [`Board::parse_with_docs`] for a board without docs.
     #[must_use]
     pub fn parse(
         board_md: &[u8],
         cards: Vec<(String, Vec<u8>)>,
         ignored: Vec<String>,
     ) -> (Option<Self>, Vec<Diagnostic>) {
+        Self::parse_with_docs(board_md, cards, ignored, Vec::new(), Vec::new())
+    }
+
+    /// Builds a board from in-memory files. Tolerant: whatever parses is kept, problems come
+    /// back as diagnostics (E001 for `board.md`, E009 for card files that are not UTF-8, W008
+    /// for doc files that are not).
+    ///
+    /// `cards` and `docs` are `(file name, bytes)`; names ending in `.md` become cards or docs,
+    /// others are ignored (W001 for cards, W008 for docs). `ignored` and `docs_ignored` list
+    /// extra names the caller already skipped, such as directories. Semantic problems are found
+    /// by [`crate::check`].
+    #[must_use]
+    pub fn parse_with_docs(
+        board_md: &[u8],
+        cards: Vec<(String, Vec<u8>)>,
+        ignored: Vec<String>,
+        docs: Vec<(String, Vec<u8>)>,
+        docs_ignored: Vec<String>,
+    ) -> (Option<Self>, Vec<Diagnostic>) {
         let mut diagnostics = Vec::new();
-        let mut card_files = BTreeMap::new();
-        let mut ignored = ignored;
-        let mut taken = BTreeSet::new();
-        for (name, bytes) in cards {
-            let Some(id) = name.strip_suffix(".md") else {
-                ignored.push(name);
-                continue;
-            };
-            let file = format!("cards/{name}");
-            match std::str::from_utf8(&bytes) {
-                Ok(text) => {
-                    card_files.insert(id.to_string(), CardFile::parse(id, text));
-                }
-                Err(_) => {
-                    taken.insert(name.clone());
-                    diagnostics.extend(utf8_diagnostic(&file, &bytes));
-                }
-            }
-        }
-        ignored.sort();
-        ignored.dedup();
-        taken.extend(ignored.iter().cloned());
+        let (mut ignored, mut taken) = (ignored, BTreeSet::new());
+        let card_files = parse_files(
+            "cards",
+            Code::E009,
+            cards,
+            &mut ignored,
+            &mut taken,
+            &mut diagnostics,
+        );
+        let (mut docs_ignored, mut docs_taken) = (docs_ignored, BTreeSet::new());
+        let doc_files = parse_files(
+            "docs",
+            Code::W008,
+            docs,
+            &mut docs_ignored,
+            &mut docs_taken,
+            &mut diagnostics,
+        );
 
         let board = match std::str::from_utf8(board_md) {
             Err(_) => {
-                diagnostics.extend(utf8_diagnostic("board.md", board_md));
+                diagnostics.extend(utf8_diagnostic(Code::E009, "board.md", board_md));
                 None
             }
             Ok(text) => match BoardFile::parse(text) {
@@ -760,11 +863,15 @@ impl Board {
             cards: card_files,
             ignored,
             taken,
+            docs: doc_files,
+            docs_ignored,
+            docs_taken,
         });
         (board, diagnostics)
     }
 
-    /// Every file of the board as `(relative path, bytes)`, `board.md` first, cards sorted by id.
+    /// Every file of the board as `(relative path, bytes)`: `board.md` first, then the cards and
+    /// then the docs, each sorted by id.
     /// Each is byte-identical to the input it was parsed from.
     #[must_use]
     pub fn files(&self) -> Vec<(String, Vec<u8>)> {
@@ -773,6 +880,11 @@ impl Board {
             self.cards
                 .values()
                 .map(|c| (format!("cards/{}", c.file_name()), c.to_bytes())),
+        );
+        files.extend(
+            self.docs
+                .values()
+                .map(|d| (format!("docs/{}", d.file_name()), d.to_bytes())),
         );
         files
     }

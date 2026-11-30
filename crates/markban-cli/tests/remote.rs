@@ -107,6 +107,14 @@ fn board_files(dir: &Path) -> Vec<(String, Vec<u8>)> {
             files.push((format!("cards/{name}"), std::fs::read(&card).unwrap()));
         }
     }
+    if let Ok(entries) = std::fs::read_dir(dir.join("docs")) {
+        let mut docs: Vec<_> = entries.map(|e| e.unwrap().path()).collect();
+        docs.sort();
+        for doc in docs {
+            let name = doc.file_name().unwrap().to_string_lossy().into_owned();
+            files.push((format!("docs/{name}"), std::fs::read(&doc).unwrap()));
+        }
+    }
     files
 }
 
@@ -139,6 +147,36 @@ fn remote_and_local_give_identical_output_exit_codes_and_files() {
         (vec!["edit", "first", "--append", "a note"], None),
         (vec!["edit", "second", "-d", "replaced"], None),
         (vec!["edit", "second"], None),
+        (vec!["docs"], None),
+        (
+            vec![
+                "doc",
+                "add",
+                "Rules",
+                "-d",
+                "## Refunds\n\nSee [First](../cards/first.md).",
+            ],
+            None,
+        ),
+        (vec!["doc", "add", "Glossary", "--top"], None),
+        (vec!["doc", "add", "Piped", "-d", "-"], Some("from stdin\n")),
+        (vec!["doc", "add", "Dup", "--id", "rules"], None),
+        (vec!["docs"], None),
+        (vec!["docs", "--json"], None),
+        (vec!["doc", "rules"], None),
+        (vec!["doc", "rules", "--json"], None),
+        (vec!["doc", "nope"], None),
+        (vec!["doc", "edit", "rules", "--append", "a note"], None),
+        (
+            vec!["doc", "edit", "glossary", "--title", "Terms", "-d", "words"],
+            None,
+        ),
+        (vec!["doc", "mv", "glossary", "--after", "rules"], None),
+        (vec!["doc", "mv", "glossary", "--before", "ghost"], None),
+        (vec!["doc", "rm", "piped"], None),
+        (vec!["doc", "rm", "piped"], None),
+        (vec!["search", "refunds"], None),
+        (vec!["search", "--json", "refunds"], None),
         (vec!["show", "first"], None),
         (vec!["show", "first", "--json"], None),
         (vec!["show", "nope"], None),

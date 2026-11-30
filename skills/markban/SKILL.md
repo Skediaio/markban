@@ -1,6 +1,6 @@
 ---
 name: markban
-description: Read and change markban kanban boards (cards and columns) with the `markban` CLI, on a local board directory or a markban server. Use when the task mentions a markban board, a board.md file, cards/, MARKBAN_URL, or moving, adding, editing or closing cards and tasks on a board.
+description: Read and change markban kanban boards (cards, columns and docs) with the `markban` CLI, on a local board directory or a markban server. Use when the task mentions a markban board, a board.md file, cards/, MARKBAN_URL, or moving, adding, editing or closing cards and tasks on a board.
 ---
 
 # markban
@@ -19,8 +19,10 @@ Commands, output and exit codes are identical in both modes.
 
 ## 2. Workflow
 
-1. `markban about` once (`-l <lane>` when you work in one lane): the board's rules, such as what Done means
-   per lane. Follow them. `markban ls` ends with `rules: markban about` when the board has rules.
+1. Read the board's `board.md` description, `markban about` (`-l <lane>` when you work in one lane): the
+   board's rules, such as what Done means per lane, and the key docs the description links to
+   (`markban doc <id>`). Follow them. `markban ls` ends with `rules: markban about` when the board has rules
+   and `docs: markban docs` when it has docs.
 2. `markban ls` once: the whole board, one line per card (`<id>  <title>` under `## <Column> (<column id>) <n>`).
 3. `markban show <id>` only for a card whose description you need. `markban search <terms…>` finds cards by
    content (titles, descriptions, columns) when you do not know the id; archived cards are included and
@@ -33,7 +35,7 @@ Commands, output and exit codes are identical in both modes.
 The person steering you may never use git themselves (a designer, a product manager). You do it for them:
 
 1. `git pull --rebase` before reading the board **and again right before every change**: others push all day.
-2. After a change: `git add board.md cards/`, commit with one line that says what changed on the board
+2. After a change: `git add board.md cards/ docs/`, commit with one line that says what changed on the board
    (`board: move landing-page to Dev`; several changes: `board: add X to Backlog, move Y to Dev`), then
    `git push`.
 3. Push rejected: `git pull --rebase`, then `git push` again.
@@ -68,6 +70,11 @@ markban ls [<column>] [--lane <lane>] [--label <L>]   # a card in a lane ends wi
 markban search <term> [<term>…]     # find cards by content; all terms must match, archived included
 markban about [-l <lane>]         # the board's rules (and that lane's); read before changing cards
 markban rule add "text" [-l <lane>] | rule rm "text" [-l <lane>]   # one line per rule; rm by exact text
+markban docs                      # every doc, one line each: <id>  <title>
+markban doc <id> [--json]         # one doc, its body and where it is referenced
+markban doc add "Title" [-d "text" | -d -] [--top | --before <id> | --after <id>]
+markban doc edit <id> [--title "..."] [-d "..." | -d - | --append "..." | --append -] [--if-unchanged <sha256>]
+markban doc mv <id> (--top | --before <id> | --after <id>) | doc rm <id>
 markban check                     # all diagnostics; exit 1 when the board has errors
 markban log -n 10                 # server mode only: who changed what
 ```
@@ -79,6 +86,14 @@ markban log -n 10                 # server mode only: who changed what
   `markban mv <id> -l <lane>` changes only the lane: column and place stay. `--no-lane` takes a card out.
 - A card id is the file name without `.md` (`fix-login-timeout`). It never changes, even when the title does.
 - `-d -` and `--append -` read the text from stdin: use them for multi-line text.
+
+### Docs
+
+A doc (`docs/<id>.md`) holds what is true for the whole product: scope, business rules, working agreements,
+a glossary. Record a lasting rule or agreement in a doc, not in chat or in a card's description, and link the
+cards that implement it as `[title](../cards/<id>.md)` (from a card: `[title](../docs/<id>.md)`). `markban show
+<card>` and `markban doc <id>` end with `Referenced in:`; `search` also finds docs. Doc ids work like card ids
+(never rename). Local mode: `git add docs/` with the cards.
 
 ## 4. Many changes: `markban run`
 
@@ -94,7 +109,7 @@ EOF
 
 Command names: `card.add`, `card.move`, `card.edit`, `card.remove`, `card.archive`, `card.unarchive`,
 `column.add`, `column.rename`, `column.move`, `column.remove`, `lane.add`, `lane.rename`, `lane.move`,
-`lane.remove`, `lane.color`, `rule.add`, `rule.remove` (`text`, optional `lane`) (`card.add` and `card.move` take `lane`; `""` clears it; `card.add` and `card.edit`
+`lane.remove`, `lane.color`, `rule.add`, `rule.remove` (`text`, optional `lane`), `doc.add` (`title`, `body`), `doc.edit` (`body`, `append`), `doc.move`, `doc.remove` (`card.add` and `card.move` take `lane`; `""` clears it; `card.add` and `card.edit`
 take `labels` (array; empty clears) and `for` (lane; `""` clears)). On an error the output names the failing line;
 nothing was changed.
 

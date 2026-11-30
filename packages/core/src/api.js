@@ -3,6 +3,7 @@ import * as wasm from '../wasm/markban_wasm.js';
 /** @typedef {import('./types.js').BoardFile} BoardFile */
 /** @typedef {import('./types.js').BoardView} BoardView */
 /** @typedef {import('./types.js').CardDetail} CardDetail */
+/** @typedef {import('./types.js').DocDetail} DocDetail */
 /** @typedef {import('./types.js').Diagnostic} Diagnostic */
 /** @typedef {import('./types.js').SearchResults} SearchResults */
 
@@ -44,6 +45,17 @@ export function parseBoard(files) {
 export function card(files, id) {
   assertReady();
   return wasm.card(files, id);
+}
+
+/**
+ * One doc in full (with its references and backlinks), or `null` when there is no such doc.
+ * @param {BoardFile[]} files
+ * @param {string} id The file name in `docs/` without `.md`.
+ * @returns {DocDetail|null}
+ */
+export function doc(files, id) {
+  assertReady();
+  return wasm.doc(files, id);
 }
 
 /**

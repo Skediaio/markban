@@ -2,7 +2,7 @@
 <section class="markban-board" aria-label="Board: Markban roadmap">
 <header class="markban-header">
 <h2 class="markban-title">Markban roadmap</h2>
-<div class="markban-description"><p>The roadmap of markban itself, kept as a markban board.</p></div>
+<div class="markban-description"><p>The roadmap of markban itself, kept as a markban board.</p><p>Start with <a href="docs/scope.md">Scope</a>, then the <a href="docs/agreements.md">Agreements</a>.</p></div>
 </header>
 <div class="markban-columns">
 <section class="markban-column" data-column="backlog" aria-label="Backlog">

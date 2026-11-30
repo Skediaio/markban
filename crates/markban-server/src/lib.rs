@@ -48,9 +48,9 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:7171";
 /// documented defaults.
 #[derive(Debug, Clone)]
 pub struct Limits {
-    /// Most cards a board may hold after a run through the API.
+    /// Most cards plus docs a board may hold after a run through the API.
     pub max_cards: usize,
-    /// Largest card file, in bytes, a run through the API may write.
+    /// Largest card or doc file, in bytes, a run through the API may write.
     pub max_card_bytes: usize,
     /// Requests handled at once; more are answered 503 at once.
     pub max_concurrent: usize,
@@ -503,6 +503,25 @@ async fn board_view(
     Ok(json_ok(to_json(&board_view)?))
 }
 
+async fn doc(
+    State(state): State<Arc<Server>>,
+    Extension(user): Extension<User>,
+    path: Result<UrlPath<(String, String)>, PathRejection>,
+) -> Result<Response, ApiError> {
+    let (board, doc) = path.map(|UrlPath(p)| p).map_err(|_| ApiError::no_board())?;
+    let dir = state.board(&user, &board)?;
+    let (board, _) = state.blocking(move || load_board(&dir)).await?;
+    // The id is only a key into the loaded docs; it never touches the filesystem.
+    let detail = view::doc(&board, &doc).ok_or_else(|| {
+        let shown: String = doc.chars().take(80).collect();
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            format!("no doc '{shown}'; doc ids are the file names in docs/ without .md"),
+        )
+    })?;
+    Ok(json_ok(to_json(&detail)?))
+}
+
 async fn card(
     State(state): State<Arc<Server>>,
     Extension(user): Extension<User>,
@@ -729,11 +748,11 @@ fn parse_commands(body: Result<Bytes, BytesRejection>) -> Result<Vec<Command>, A
 /// The per-board limits: checked on the board a run would produce, before anything is written.
 /// A board may always shrink, and only card files the run changes are measured.
 fn check_limits(limits: &Limits, before: Option<&Board>, after: &Board) -> Result<(), String> {
-    let had = before.map_or(0, |b| b.cards.len());
-    let cards = after.cards.len();
-    if cards > limits.max_cards && cards > had {
+    let had = before.map_or(0, |b| b.cards.len() + b.docs.len());
+    let held = after.cards.len() + after.docs.len();
+    if held > limits.max_cards && held > had {
         return Err(format!(
-            "the board would hold {cards} cards; this server allows at most {} cards per board; remove cards first",
+            "the board would hold {held} cards and docs; this server allows at most {} cards and docs per board; remove some first",
             limits.max_cards
         ));
     }
@@ -745,6 +764,18 @@ fn check_limits(limits: &Limits, before: Option<&Board>, after: &Board) -> Resul
         if size > limits.max_card_bytes {
             return Err(format!(
                 "card '{id}' would be {size} bytes; this server allows at most {} bytes per card file; shorten its text",
+                limits.max_card_bytes
+            ));
+        }
+    }
+    for (id, doc) in &after.docs {
+        if before.and_then(|b| b.docs.get(id)) == Some(doc) {
+            continue;
+        }
+        let size = doc.to_bytes().len();
+        if size > limits.max_card_bytes {
+            return Err(format!(
+                "doc '{id}' would be {size} bytes; this server allows at most {} bytes per file; shorten its text",
                 limits.max_card_bytes
             ));
         }
@@ -940,6 +971,7 @@ pub fn router(config: Config) -> Router {
         .route("/api/boards", get(list_boards))
         .route("/api/boards/{board}", get(board_view))
         .route("/api/boards/{board}/cards/{card}", get(card))
+        .route("/api/boards/{board}/docs/{doc}", get(doc))
         .route("/api/boards/{board}/search", get(search))
         .route("/api/boards/{board}/run", post(run))
         .route("/api/boards/{board}/log", get(log))

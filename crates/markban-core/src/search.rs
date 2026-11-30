@@ -1,5 +1,5 @@
 //! `search`: a linear scan over the parsed board — card ids, titles and descriptions, column
-//! ids and names, and the board title and description (docs/decisions.md: no index is read or
+//! ids and names, doc ids, titles and bodies, and the board title and description (docs/decisions.md: no index is read or
 //! written). Terms are literal, case-insensitive substrings, all of them required (AND).
 
 use crate::board::{Board, CardFile};
@@ -51,6 +51,18 @@ pub struct ColumnHit {
     pub name: String,
 }
 
+/// A doc whose id, title or body contains every term.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocHit {
+    pub id: String,
+    pub title: String,
+    /// The nearest heading above the first body line that matched a term found only in the
+    /// body; `None` when there is none, or when the terms matched the id or title.
+    pub heading: Option<String>,
+    /// That first matching body line.
+    pub snippet: Option<Snippet>,
+}
+
 /// The hits of one search.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchResults {
@@ -58,6 +70,9 @@ pub struct SearchResults {
     pub cards: Vec<CardHit>,
     /// Matching columns, in board order.
     pub columns: Vec<ColumnHit>,
+    /// Matching docs, in docs-list order; omitted from JSON when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub docs: Vec<DocHit>,
     /// Whether the board title and description contain every term.
     pub board: bool,
 }
@@ -159,6 +174,7 @@ pub fn search(board: &Board, terms: &[String]) -> Result<SearchResults, SearchEr
         return Ok(SearchResults {
             cards: Vec::new(),
             columns: Vec::new(),
+            docs: Vec::new(),
             board: false,
         });
     }
@@ -195,6 +211,30 @@ pub fn search(board: &Board, terms: &[String]) -> Result<SearchResults, SearchEr
         });
     }
 
+    let mut docs = Vec::new();
+    for summary in &board_view.docs {
+        let Some(doc) = board.docs.get(&summary.id) else {
+            continue;
+        };
+        let title = text(doc, "title").unwrap_or_else(|| summary.id.clone());
+        let body = description(doc);
+        let haystack = format!("{}\n{title}\n{body}", summary.id).to_lowercase();
+        if !matches_all(&haystack, &terms) {
+            continue;
+        }
+        let snippet = snippet(body, &only_in_description(&summary.id, &title, &terms));
+        let heading = snippet
+            .as_ref()
+            .and_then(|s| crate::links::heading_at(body, s.line))
+            .map(|h| crate::view::plain_text(&h).trim().to_string());
+        docs.push(DocHit {
+            id: summary.id.clone(),
+            title,
+            heading,
+            snippet,
+        });
+    }
+
     let columns = board_view
         .columns
         .iter()
@@ -213,6 +253,7 @@ pub fn search(board: &Board, terms: &[String]) -> Result<SearchResults, SearchEr
     Ok(SearchResults {
         cards,
         columns,
+        docs,
         board: board_hit,
     })
 }

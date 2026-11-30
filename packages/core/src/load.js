@@ -7,11 +7,12 @@
  */
 import { constants, closeSync, openSync, readFileSync, readdirSync, statSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseBoard, card } from './api.js';
+import { parseBoard, card, doc } from './api.js';
 
 /** @typedef {import('./types.js').BoardFile} BoardFile */
 /** @typedef {import('./types.js').BoardView} BoardView */
 /** @typedef {import('./types.js').CardDetail} CardDetail */
+/** @typedef {import('./types.js').DocDetail} DocDetail */
 /** @typedef {import('./types.js').Diagnostic} Diagnostic */
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -28,11 +29,12 @@ function diagnostic(code, file, message) {
 
 /**
  * @param {string} file
+ * @param {'W001'|'W008'} [code]
  * @returns {Diagnostic}
  */
-function symlinkDiagnostic(file) {
+function symlinkDiagnostic(file, code = 'W001') {
   return diagnostic(
-    'W001',
+    code,
     file,
     'symbolic link ignored; markban never follows links, replace it with a regular file',
   );
@@ -76,7 +78,50 @@ function compareDiagnostics(a, b) {
 }
 
 /**
- * Reads `board.md` and `cards/*` of a board directory.
+ * Reads the files of `cards/` or `docs/` the way the core does.
+ * @param {string} dir The board directory.
+ * @param {'cards'|'docs'} sub
+ * @param {BoardFile[]} files
+ * @param {Diagnostic[]} diagnostics
+ */
+function readMarkdownDir(dir, sub, files, diagnostics) {
+  const subDir = join(dir, sub);
+  const subStat = lstatSync(subDir, { throwIfNoEntry: false });
+  const linkCode = sub === 'docs' ? 'W008' : 'W001';
+  if (subStat?.isSymbolicLink()) {
+    diagnostics.push(symlinkDiagnostic(sub, linkCode));
+  } else if (sub === 'docs' && subStat && !subStat.isDirectory()) {
+    diagnostics.push(
+      diagnostic('W008', 'docs', 'docs is not a directory and is ignored; remove or rename this file'),
+    );
+  } else if (subStat?.isDirectory()) {
+    const entries = readdirSync(subDir, { withFileTypes: true }).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const entry of entries) {
+      const name = entry.name;
+      if (entry.isSymbolicLink()) {
+        diagnostics.push(symlinkDiagnostic(`${sub}/${name}`, linkCode));
+        files.push({ path: `${sub}/${name}`, content: '', unreadable: true });
+      } else if (name.endsWith('.md') && entry.isFile()) {
+        try {
+          const content = readText(join(subDir, name));
+          if (content !== null) files.push({ path: `${sub}/${name}`, content });
+        } catch (error) {
+          diagnostics.push(unreadable(`${sub}/${name}`, error, sub === 'docs' ? 'W008' : 'E009'));
+          files.push({ path: `${sub}/${name}`, content: '', unreadable: true });
+        }
+      } else if (entry.isDirectory()) {
+        files.push({ path: `${sub}/${name}/`, content: '' });
+      } else {
+        files.push({ path: `${sub}/${name}`, content: '' });
+      }
+    }
+  }
+}
+
+/**
+ * Reads `board.md`, `cards/*` and `docs/*` of a board directory.
  * @param {string} dir
  * @returns {{ files: BoardFile[], diagnostics: Diagnostic[] }} The files for `parseBoard` and the
  *   diagnostics only the file system can know about (links, unreadable files).
@@ -104,31 +149,8 @@ export function readBoardFiles(dir) {
     }
   }
 
-  const cardsDir = join(dir, 'cards');
-  const cardsStat = lstatSync(cardsDir, { throwIfNoEntry: false });
-  if (cardsStat?.isSymbolicLink()) {
-    diagnostics.push(symlinkDiagnostic('cards'));
-  } else if (cardsStat?.isDirectory()) {
-    const entries = readdirSync(cardsDir, { withFileTypes: true }).sort((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    );
-    for (const entry of entries) {
-      const name = entry.name;
-      if (entry.isSymbolicLink()) {
-        diagnostics.push(symlinkDiagnostic(`cards/${name}`));
-      } else if (name.endsWith('.md') && entry.isFile()) {
-        try {
-          const content = readText(join(cardsDir, name));
-          if (content !== null) files.push({ path: `cards/${name}`, content });
-        } catch (error) {
-          diagnostics.push(unreadable(`cards/${name}`, error));
-        }
-      } else if (entry.isDirectory()) {
-        files.push({ path: `cards/${name}/`, content: '' });
-      } else {
-        files.push({ path: `cards/${name}`, content: '' });
-      }
-    }
+  for (const sub of ['cards', 'docs']) {
+    readMarkdownDir(dir, sub, files, diagnostics);
   }
   return { files, diagnostics };
 }
@@ -136,29 +158,30 @@ export function readBoardFiles(dir) {
 /**
  * @param {string} file
  * @param {unknown} error
+ * @param {'E009'|'W008'} [severityCode] E009 for board.md and cards, W008 for docs.
  * @returns {Diagnostic}
  */
-function unreadable(file, error) {
+function unreadable(file, error, severityCode = 'E009') {
   const code = /** @type {{code?: string}} */ (error).code;
   if (code === 'ERR_ENCODING_INVALID_ENCODED_DATA') {
-    return diagnostic('E009', file, 'file is not valid UTF-8; re-save it as UTF-8');
+    return diagnostic(severityCode, file, 'file is not valid UTF-8; re-save it as UTF-8');
   }
   const message = error instanceof Error ? error.message : String(error);
-  return diagnostic('E009', file, `cannot read file: ${message}`);
+  return diagnostic(severityCode, file, `cannot read file: ${message}`);
 }
 
 /**
- * Loads a board directory once and gives access to its view, its cards and its raw files (for
+ * Loads a board directory once and gives access to its view, its cards, its docs and its raw files (for
  * `search`).
  * @param {string} dir
- * @returns {{ view: BoardView, card: (id: string) => CardDetail | null, files: BoardFile[] }}
+ * @returns {{ view: BoardView, card: (id: string) => CardDetail | null, doc: (id: string) => DocDetail | null, files: BoardFile[] }}
  * @throws {Error} `dir` is not a directory.
  */
 export function openBoard(dir) {
   const { files, diagnostics } = readBoardFiles(dir);
   const view = parseBoard(files);
   view.diagnostics = [...view.diagnostics, ...diagnostics].sort(compareDiagnostics);
-  return { view, card: (id) => card(files, id), files };
+  return { view, card: (id) => card(files, id), doc: (id) => doc(files, id), files };
 }
 
 /**

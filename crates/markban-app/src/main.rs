@@ -14,11 +14,12 @@ mod server;
 
 use api::{
     HistoryChange, HistoryCommit, HistoryWhat, Revs, auth_enabled, get_card, get_card_history,
-    get_history, history_available, search, wait_for_change,
+    get_doc, get_history, history_available, search, slug, wait_for_change,
 };
 use dioxus::prelude::*;
+use markban_core::links::RefKind;
 use markban_core::search::SearchResults;
-use markban_core::view::{BoardView, CardSummary};
+use markban_core::view::{BoardView, CardSummary, DocSummary};
 
 const STYLE: Asset = asset!("/assets/main.css");
 const THEME: Asset = asset!("/assets/theme.js");
@@ -67,12 +68,101 @@ async fn sleep_ms(ms: u32) {
 #[cfg(not(target_arch = "wasm32"))]
 async fn sleep_ms(_ms: u32) {}
 
+/// Which page the viewer shows. `Docs(None)` is the docs list (the first doc on a wide screen).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Page {
+    Board,
+    Docs(Option<String>),
+}
+
+/// Viewer navigation shared through the context: the page, the heading a doc should scroll to
+/// (`Some("")` scrolls to the top), and the open card dialog.
+#[derive(Clone, Copy)]
+struct Nav {
+    page: Signal<Page>,
+    frag: Signal<Option<String>>,
+    selected: Signal<Option<String>>,
+}
+
+impl Nav {
+    /// Shows doc `id` (at the heading with anchor `frag`) and closes the card dialog.
+    fn open_doc(mut self, id: String, frag: Option<String>) {
+        self.page.set(Page::Docs(Some(id)));
+        self.frag.set(Some(frag.unwrap_or_default()));
+        self.selected.set(None);
+    }
+}
+
+/// The page, and the card to open, for a URL hash reported by `NAV_JS` as `[kind, value]`.
+/// Only `#card=<id>` opens a card, on the board.
+fn hash_target(kind: &str, value: String) -> (Page, Option<String>) {
+    match kind {
+        "doc" if !value.is_empty() => (Page::Docs(Some(value)), None),
+        "doc" | "docs" => (Page::Docs(None), None),
+        "card" if !value.is_empty() => (Page::Board, Some(value)),
+        _ => (Page::Board, None),
+    }
+}
+
+/// Browser side of the navigation, one long-lived script: reports the URL hash at the start and
+/// on every change, and turns a click on a link the server rewrote (`data-mb`: a card chip, a
+/// doc link, a `#fragment` link) into a message. Messages are `[kind, a, b]`.
+const NAV_JS: &str = r##"
+const post = (kind, a, b) => dioxus.send([kind, a || "", b || ""]);
+const hash = () => {
+  const m = /^#doc=(.*)$/.exec(location.hash);
+  if (m) {
+    try { return post("hash", "doc", decodeURIComponent(m[1])); } catch (_) {}
+  }
+  const c = /^#card=(.*)$/.exec(location.hash);
+  if (c) {
+    try { return post("hash", "card", decodeURIComponent(c[1])); } catch (_) {}
+  }
+  post("hash", location.hash === "#docs" ? "docs" : "", "");
+};
+hash();
+addEventListener("hashchange", hash);
+document.addEventListener("click", (e) => {
+  const a = e.target instanceof Element ? e.target.closest("a[data-mb]") : null;
+  if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  post(a.dataset.mb, a.dataset.id, a.dataset.frag);
+});
+"##;
+
+/// Mirrors the page into the URL hash (`#doc=<id>`, `#docs`, none for the board) without adding
+/// history entries. Receives `[mode, id]`.
+const HASH_JS: &str = r##"
+const [mode, id] = await dioxus.recv();
+const hash = mode === "doc" ? "#doc=" + encodeURIComponent(id) : mode === "docs" ? "#docs" : "";
+history.replaceState(null, "", location.pathname + location.search + hash);
+"##;
+
+/// Scrolls to the heading `h-<fragment>` of the open doc (to the top without a fragment).
+/// Receives the fragment.
+const SCROLL_JS: &str = r##"
+const frag = await dioxus.recv();
+requestAnimationFrame(() => {
+  const el = frag ? document.getElementById("h-" + frag) : null;
+  if (el) el.scrollIntoView({ block: "start" });
+  else window.scrollTo(0, 0);
+});
+"##;
+
 #[component]
 fn App() -> Element {
     let mut board = use_signal(|| None::<BoardView>);
     let mut rev = use_signal(|| 0_u64);
     let mut error = use_signal(|| None::<String>);
-    let selected = use_signal(|| None::<String>);
+    let mut selected = use_signal(|| None::<String>);
+    let mut page = use_signal(|| Page::Board);
+    let frag = use_signal(|| None::<String>);
+    let nav = use_context_provider(|| Nav {
+        page,
+        frag,
+        selected,
+    });
+    let mut hash_ready = use_signal(|| false);
     let login = use_resource(auth_enabled);
     // The card fingerprints for the "changed since you last looked" markers, and the board
     // itself (for lane names and colours), shared with the card buttons through the context.
@@ -100,6 +190,55 @@ fn App() -> Element {
         }
     });
 
+    // Browser-side navigation: the URL hash and the links the server rewrote.
+    use_future(move || async move {
+        let mut eval = document::eval(NAV_JS);
+        while let Ok(message) = eval.recv::<Vec<String>>().await {
+            let mut parts = message.into_iter();
+            let kind = parts.next().unwrap_or_default();
+            let a = parts.next().unwrap_or_default();
+            let b = parts.next().unwrap_or_default();
+            match kind.as_str() {
+                "hash" => {
+                    let (target, card) = hash_target(&a, b);
+                    page.set(target);
+                    let mut frag = nav.frag;
+                    frag.set(None);
+                    if card.is_some() {
+                        selected.set(card);
+                    }
+                    hash_ready.set(true);
+                }
+                "doc" => nav.open_doc(a, Some(b).filter(|f| !f.is_empty())),
+                "card" => {
+                    let mut frag = nav.frag;
+                    frag.set(None);
+                    selected.set(Some(a));
+                }
+                // Card bodies have no heading ids, so only a fragment link inside a doc counts.
+                // `a` is the (absent) id; the fragment comes in `b`.
+                "frag" if selected.peek().is_none() => {
+                    let mut frag = nav.frag;
+                    frag.set(Some(b));
+                }
+                _ => {}
+            }
+        }
+    });
+    use_effect(move || {
+        let (mode, id) = match page() {
+            Page::Board => ("", String::new()),
+            Page::Docs(Some(id)) => ("doc", id),
+            Page::Docs(None) => ("docs", String::new()),
+        };
+        if hash_ready() {
+            let eval = document::eval(HASH_JS);
+            let _ = eval.send([mode.to_string(), id]);
+        }
+    });
+    let has_docs = board.read().as_ref().is_some_and(|v| !v.docs.is_empty());
+    let show_docs = has_docs && matches!(page(), Page::Docs(_));
+
     rsx! {
         document::Stylesheet { href: STYLE }
         document::Script { src: THEME }
@@ -111,10 +250,36 @@ fn App() -> Element {
             class: "app",
             // Every active card's fingerprint, rendered or not (read by assets/seen.js).
             "data-revs": board().is_some().then(|| revs_json(&revs.read())),
-            div { class: "topbar",
-                div { class: "brand",
-                    span { class: "brand-mark", {icon("kanban", 16)} }
-                    span { class: "brand-name", "markban" }
+            div { class: if has_docs { "topbar has-docs" } else { "topbar" },
+                div { class: "topbar-left",
+                    div { class: "brand",
+                        span { class: "brand-mark", {icon("kanban", 16)} }
+                        span { class: "brand-name", "markban" }
+                    }
+                    if has_docs {
+                        div { class: "view-switch", role: "group", "aria-label": "View",
+                            button {
+                                class: "view-tab",
+                                r#type: "button",
+                                "aria-pressed": "{!show_docs}",
+                                onclick: move |_| page.set(Page::Board),
+                                {icon("square-kanban", 14)}
+                                "Board"
+                            }
+                            button {
+                                class: "view-tab",
+                                r#type: "button",
+                                "aria-pressed": "{show_docs}",
+                                onclick: move |_| {
+                                    if !matches!(page(), Page::Docs(_)) {
+                                        page.set(Page::Docs(None));
+                                    }
+                                },
+                                {icon("file-text", 14)}
+                                "Docs"
+                            }
+                        }
+                    }
                 }
                 div { class: "topbar-actions",
                     if board.read().as_ref().is_some_and(has_rules) {
@@ -163,7 +328,12 @@ fn App() -> Element {
                 {error_banner(format!("Cannot reach the server: {message}"))}
             }
             match board() {
-                Some(view) => rsx! { BoardPage { view, selected } },
+                Some(view) if show_docs => rsx! {
+                    DocsPage { view, rev: rev() }
+                },
+                Some(view) => rsx! {
+                    BoardPage { view, selected }
+                },
                 None => rsx! { p { class: "loading", "Loading board..." } },
             }
         }
@@ -205,6 +375,7 @@ fn revs_json(revs: &Revs) -> String {
 
 #[component]
 fn BoardPage(view: BoardView, selected: Signal<Option<String>>) -> Element {
+    let nav = use_context::<Nav>();
     // Viewer state only: whether archived cards show, and the search query.
     // Nothing is written.
     let mut show_archived = use_signal(|| false);
@@ -233,7 +404,25 @@ fn BoardPage(view: BoardView, selected: Signal<Option<String>>) -> Element {
         header { class: "board-head",
             h1 { "{title}" }
             if !view.description.is_empty() {
-                p { class: "description", "{view.description}" }
+                p { class: "description", {plain_description(&view.description, "")} }
+            }
+            if !view.key_docs.is_empty() {
+                div { class: "key-docs",
+                    span { class: "key-docs-label", "Key docs" }
+                    for id in view.key_docs.iter() {
+                        button {
+                            key: "{id}",
+                            class: "key-doc",
+                            r#type: "button",
+                            onclick: {
+                                let id = id.clone();
+                                move |_| nav.open_doc(id.clone(), None)
+                            },
+                            {icon("file-text", 13)}
+                            "{doc_title(&view.docs, id)}"
+                        }
+                    }
+                }
             }
             div { class: "tools",
                 div { class: "search-field",
@@ -241,7 +430,7 @@ fn BoardPage(view: BoardView, selected: Signal<Option<String>>) -> Element {
                     input {
                         class: "search-input",
                         r#type: "search",
-                        placeholder: "Search…",
+                        placeholder: if view.docs.is_empty() { "Search…" } else { "Search cards and docs…" },
                         "aria-label": "Search the board",
                         value: "{query()}",
                         oninput: move |e| query.set(e.value()),
@@ -319,10 +508,109 @@ fn BoardPage(view: BoardView, selected: Signal<Option<String>>) -> Element {
         } else {
             match &*results.read() {
                 Some(Some(Ok(hits))) => rsx! {
-                    SearchResultsPanel { hits: hits.clone(), view: view.clone(), selected }
+                    SearchResultsPanel {
+                        hits: hits.clone(),
+                        view: view.clone(),
+                        query: query().trim().to_string(),
+                        selected,
+                    }
                 },
                 Some(Some(Err(e))) => error_banner(format!("Search failed: {e}")),
                 _ => rsx! { p { class: "search-hint", "Searching…" } },
+            }
+        }
+    }
+}
+
+/// The title of doc `id` (the id itself when the list lacks it).
+fn doc_title(docs: &[DocSummary], id: &str) -> String {
+    docs.iter()
+        .find(|d| d.id == id)
+        .map_or_else(|| id.to_string(), |d| d.title.clone())
+}
+
+/// Text for display (the board description from the board root, or a doc search snippet from
+/// `docs`): a Markdown link to a card or doc shows as its text, since both are shown as plain text.
+fn plain_description(text: &str, dir: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let (before, tail) = rest.split_at(open);
+        out.push_str(before);
+        let link = tail.get(1..).and_then(|t| {
+            let (label, after) = t.split_once("](")?;
+            let (target, after) = after.split_once(')')?;
+            let path = target.split('#').next().unwrap_or_default();
+            let plain = !label.contains(['[', ']', '\n']) && !target.contains('\n');
+            (plain && markban_core::links::resolve(dir, path).is_some()).then_some((label, after))
+        });
+        match link {
+            Some((label, after)) => {
+                out.push_str(label);
+                rest = after;
+            }
+            None => {
+                out.push('[');
+                rest = tail.get(1..).unwrap_or_default();
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `text` cut into `(piece, matched)` runs, where a run matches one of the search `terms`
+/// (case-insensitively). Text whose lower-casing changes its length is returned whole.
+fn highlight_runs(text: &str, terms: &[String]) -> Vec<(String, bool)> {
+    let lower = text.to_lowercase();
+    let whole = || vec![(text.to_string(), false)];
+    if lower.len() != text.len() {
+        return whole();
+    }
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for term in terms.iter().filter(|t| !t.is_empty()) {
+        let needle = term.to_lowercase();
+        let mut from = 0;
+        while let Some(found) = lower.get(from..).and_then(|t| t.find(&needle)) {
+            let start = from + found;
+            let end = start + needle.len();
+            spans.push((start, end));
+            from = end;
+        }
+    }
+    spans.sort_unstable();
+    let mut runs: Vec<(String, bool)> = Vec::new();
+    let mut at = 0;
+    for (start, end) in spans {
+        let start = start.max(at);
+        if end <= start {
+            continue;
+        }
+        let (Some(plain), Some(hit)) = (text.get(at..start), text.get(start..end)) else {
+            return whole();
+        };
+        if !plain.is_empty() {
+            runs.push((plain.to_string(), false));
+        }
+        runs.push((hit.to_string(), true));
+        at = end;
+    }
+    match text.get(at..) {
+        Some(tail) if !tail.is_empty() => runs.push((tail.to_string(), false)),
+        Some(_) => {}
+        None => return whole(),
+    }
+    runs
+}
+
+/// `text` with the search terms in `<mark>`.
+fn highlighted(text: &str, terms: &[String]) -> Element {
+    rsx! {
+        for (n , (piece , hit)) in highlight_runs(text, terms).into_iter().enumerate() {
+            if hit {
+                mark { key: "{n}", "{piece}" }
+            } else {
+                span { key: "{n}", "{piece}" }
             }
         }
     }
@@ -366,9 +654,12 @@ fn hit_column_name(view: &BoardView, column: Option<&str>) -> String {
 fn SearchResultsPanel(
     hits: SearchResults,
     view: BoardView,
+    query: String,
     selected: Signal<Option<String>>,
 ) -> Element {
-    let total = hits.cards.len() + hits.columns.len() + usize::from(hits.board);
+    let nav = use_context::<Nav>();
+    let terms: Vec<String> = query.split_ascii_whitespace().map(str::to_string).collect();
+    let total = hits.cards.len() + hits.docs.len() + hits.columns.len() + usize::from(hits.board);
     let title = if view.title.is_empty() {
         "Untitled board".to_string()
     } else {
@@ -377,7 +668,7 @@ fn SearchResultsPanel(
     rsx! {
         section { class: "search-results",
             p { class: "search-count", "{total} hit(s)" }
-            if !hits.cards.is_empty() {
+            if !hits.cards.is_empty() || !hits.docs.is_empty() {
                 ul { class: "cards search-cards",
                     for hit in hits.cards.iter() {
                         li { key: "{hit.id}",
@@ -387,7 +678,7 @@ fn SearchResultsPanel(
                                     let id = hit.id.clone();
                                     move |_| selected.set(Some(id.clone()))
                                 },
-                                span { class: "hit-title", "{hit.title}" }
+                                span { class: "hit-title", {highlighted(&hit.title, &terms)} }
                                 span { class: "hit-meta",
                                     span { class: "card-id", "{hit.id}" }
                                     span { class: "hit-column", "{hit_column_name(&view, hit.column.as_deref())}" }
@@ -400,6 +691,32 @@ fn SearchResultsPanel(
                                     if hit.archived {
                                         {archived_badge()}
                                     }
+                                }
+                            }
+                        }
+                    }
+                    for hit in hits.docs.iter() {
+                        li { key: "doc-{hit.id}",
+                            button {
+                                class: "card doc-hit",
+                                onclick: {
+                                    let (id, frag) = (hit.id.clone(), hit.heading.as_deref().map(slug));
+                                    move |_| nav.open_doc(id.clone(), frag.clone())
+                                },
+                                span { class: "hit-title",
+                                    {icon("file-text", 14)}
+                                    span { class: "hit-text", {highlighted(&hit.title, &terms)} }
+                                    if let Some(heading) = &hit.heading {
+                                        {icon("chevron-right", 12)}
+                                        span { class: "hit-text", {highlighted(heading, &terms)} }
+                                    }
+                                }
+                                if let Some(snippet) = &hit.snippet {
+                                    span { class: "hit-snippet", {highlighted(&plain_description(&snippet.text, "docs"), &terms)} }
+                                }
+                                span { class: "hit-meta",
+                                    span { class: "card-id", "docs/{hit.id}.md" }
+                                    span { class: "hit-column hit-doc", "Doc" }
                                 }
                             }
                         }
@@ -921,8 +1238,120 @@ fn Column(
     }
 }
 
+/// The docs view: the list of docs on the left (the whole page on a phone) and the open doc on
+/// the right (the whole page on a phone, with a back button to the list).
+#[component]
+fn DocsPage(view: BoardView, rev: u64) -> Element {
+    let nav = use_context::<Nav>();
+    let chosen = match nav.page.read().clone() {
+        Page::Docs(Some(id)) if view.docs.iter().any(|d| d.id == id) => Some(id),
+        _ => None,
+    };
+    let current = chosen
+        .clone()
+        .or_else(|| view.docs.first().map(|d| d.id.clone()));
+    let title = if view.title.is_empty() {
+        "Untitled board".to_string()
+    } else {
+        view.title.clone()
+    };
+    let count = view.docs.len();
+    rsx! {
+        section { class: if chosen.is_some() { "docs-view has-doc" } else { "docs-view" },
+            nav { class: "doc-rail", "aria-label": "Docs",
+                header { class: "docs-head",
+                    h1 { "Docs" }
+                    p { "{title} \u{b7} {count} documents" }
+                }
+                p { class: "rail-title",
+                    "Docs"
+                    span { class: "count", "{count}" }
+                }
+                ul {
+                    for doc in view.docs.iter() {
+                        li { key: "{doc.id}",
+                            button {
+                                class: if current.as_deref() == Some(doc.id.as_str()) { "doc-item selected" } else { "doc-item" },
+                                r#type: "button",
+                                "aria-current": "{current.as_deref() == Some(doc.id.as_str())}",
+                                onclick: {
+                                    let id = doc.id.clone();
+                                    move |_| nav.open_doc(id.clone(), None)
+                                },
+                                span { class: "doc-item-title",
+                                    {icon("file-text", 14)}
+                                    "{doc.title}"
+                                    {icon("chevron-right", 16)}
+                                }
+                                if !doc.excerpt.is_empty() {
+                                    span { class: "doc-item-excerpt", "{doc.excerpt}" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: "doc-panel",
+                button {
+                    class: "doc-back",
+                    r#type: "button",
+                    onclick: move |_| {
+                        let mut page = nav.page;
+                        page.set(Page::Docs(None));
+                    },
+                    {icon("chevron-left", 18)}
+                    "Docs"
+                }
+                if let Some(id) = current {
+                    DocBody { key: "{id}", id, rev }
+                }
+            }
+        }
+    }
+}
+
+/// One doc: its path, title and rendered body. Re-fetched when the board revision changes, so an
+/// open doc follows edits to its file; scrolls to the heading the navigation asked for.
+#[component]
+fn DocBody(id: String, rev: u64) -> Element {
+    let nav = use_context::<Nav>();
+    let doc_id = id.clone();
+    let detail = use_resource(use_reactive!(|(id, rev)| async move {
+        let _ = rev;
+        get_doc(id).await
+    }));
+    use_effect(move || {
+        let Some(target) = nav.frag.read().clone() else {
+            return;
+        };
+        if matches!(&*detail.read(), Some(Ok(_))) {
+            let eval = document::eval(SCROLL_JS);
+            let _ = eval.send(target);
+            let mut frag = nav.frag;
+            frag.set(None);
+        }
+    });
+    rsx! {
+        article { class: "doc-page",
+            match &*detail.read() {
+                Some(Ok(doc)) => rsx! {
+                    p { class: "doc-path",
+                        {icon("file-text", 14)}
+                        "docs/{doc_id}.md"
+                    }
+                    h1 { class: "doc-title", "{doc.title}" }
+                    div { class: "markdown", dangerous_inner_html: "{doc.html}" }
+                },
+                Some(Err(e)) => error_banner(e.to_string()),
+                None => rsx! { p { class: "loading", "Loading..." } },
+            }
+        }
+    }
+}
+
 #[component]
 fn CardModal(id: String, rev: u64, selected: Signal<Option<String>>) -> Element {
+    let nav = use_context::<Nav>();
     // Re-fetch when the card or the board revision changes, so an open card stays current.
     let card_id = id.clone();
     let history_id = id.clone();
@@ -981,6 +1410,35 @@ fn CardModal(id: String, rev: u64, selected: Signal<Option<String>>) -> Element 
                         {chips(card.labels.clone(), card.for_lane.clone())}
                         hr { class: "divider" }
                         div { class: "markdown", dangerous_inner_html: "{card.html}" }
+                        if !card.referenced_in.is_empty() {
+                            section { class: "card-refs",
+                                h3 { "Referenced in" }
+                                div { class: "ref-pills",
+                                    for (n , back) in card.referenced_in.iter().enumerate() {
+                                        button {
+                                            key: "{n}",
+                                            class: "ref-pill",
+                                            r#type: "button",
+                                            onclick: {
+                                                let back = back.clone();
+                                                move |_| match back.source_kind {
+                                                    RefKind::Doc => {
+                                                        nav.open_doc(back.id.clone(), back.heading.as_deref().map(slug));
+                                                    }
+                                                    RefKind::Card => selected.set(Some(back.id.clone())),
+                                                }
+                                            },
+                                            {icon(if back.source_kind == RefKind::Doc { "file-text" } else { "square-kanban" }, 14)}
+                                            "{back.title}"
+                                            if let Some(heading) = &back.heading {
+                                                {icon("chevron-right", 12)}
+                                                "{heading}"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if let Some(Ok(commits)) = &*history.read() {
                             if !commits.is_empty() {
                                 section { class: "card-history",
@@ -1083,6 +1541,22 @@ fn icon_with(name: &'static str, size: u32, class: &'static str) -> Element {
         "chevron-right" => rsx! {
             path { d: "m9 18 6-6-6-6" }
         },
+        "chevron-left" => rsx! {
+            path { d: "m15 18-6-6 6-6" }
+        },
+        "file-text" => rsx! {
+            path { d: "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" }
+            path { d: "M14 2v5a1 1 0 0 0 1 1h5" }
+            path { d: "M10 9H8" }
+            path { d: "M16 13H8" }
+            path { d: "M16 17H8" }
+        },
+        "square-kanban" => rsx! {
+            rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }
+            path { d: "M8 7v7" }
+            path { d: "M12 7v4" }
+            path { d: "M16 7v9" }
+        },
         "monitor" => rsx! {
             rect { width: "20", height: "14", x: "2", y: "3", rx: "2" }
             path { d: "M8 21h8" }
@@ -1179,6 +1653,8 @@ mod has_rules_tests {
             }],
             unsorted: Vec::new(),
             archived: Vec::new(),
+            docs: Vec::new(),
+            key_docs: Vec::new(),
             diagnostics: Vec::new(),
         }
     }
@@ -1234,5 +1710,94 @@ mod revs_json_tests {
         assert_eq!(revs_json(&Revs::new()), "{}");
         let revs: Revs = [("a".into(), "01".into()), ("b\"".into(), "02".into())].into();
         assert_eq!(revs_json(&revs), r#"{"a":"01","b\"":"02"}"#);
+    }
+}
+
+#[cfg(test)]
+mod docs_ui_tests {
+    use super::{highlight_runs, plain_description};
+
+    #[test]
+    fn description_links_to_cards_and_docs_show_their_text() {
+        assert_eq!(
+            plain_description(
+                "Start with [Scope](docs/scope.md#in), then [Card](cards/a.md).",
+                ""
+            ),
+            "Start with Scope, then Card."
+        );
+        // Other links, broken syntax and plain brackets stay as written.
+        for text in [
+            "See [site](https://example.com).",
+            "A [note] and [x](",
+            "[a](notes/x.md)",
+            "Unclosed [",
+            "[multi\nline](docs/a.md)",
+            "",
+        ] {
+            assert_eq!(plain_description(text, ""), text, "{text}");
+        }
+        assert_eq!(plain_description("[a](../cards/x.md)", "docs"), "a");
+    }
+
+    #[test]
+    fn highlight_marks_every_term_case_insensitively() {
+        let runs = highlight_runs(
+            "Refunds and REFUND rules",
+            &["refund".into(), "rule".into()],
+        );
+        let marked: Vec<&str> = runs
+            .iter()
+            .filter(|(_, hit)| *hit)
+            .map(|(t, _)| t.as_str())
+            .collect();
+        assert_eq!(marked, ["Refund", "REFUND", "rule"]);
+        let joined: String = runs.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(joined, "Refunds and REFUND rules");
+    }
+
+    #[test]
+    fn highlight_merges_overlaps_and_survives_odd_text() {
+        let runs = highlight_runs("abcd", &["abc".into(), "bcd".into()]);
+        assert!(runs.iter().all(|(_, hit)| *hit), "{runs:?}");
+        assert_eq!(
+            runs.iter().map(|(t, _)| t.as_str()).collect::<String>(),
+            "abcd"
+        );
+        assert_eq!(
+            highlight_runs("abc", &["".into()]),
+            vec![("abc".to_string(), false)]
+        );
+        // Lower-casing changes the length of this text: no marks, nothing lost.
+        let odd = "İstanbul";
+        assert_eq!(
+            highlight_runs(odd, &["i".into()]),
+            vec![(odd.to_string(), false)]
+        );
+        assert_eq!(
+            highlight_runs("", &["a".into()]),
+            Vec::<(String, bool)>::new()
+        );
+    }
+}
+
+#[cfg(test)]
+mod hash_tests {
+    use super::*;
+
+    #[test]
+    fn hash_targets() {
+        assert_eq!(
+            hash_target("card", "a".into()),
+            (Page::Board, Some("a".into()))
+        );
+        assert_eq!(hash_target("card", String::new()), (Page::Board, None));
+        assert_eq!(
+            hash_target("doc", "d".into()),
+            (Page::Docs(Some("d".into())), None)
+        );
+        assert_eq!(hash_target("doc", String::new()), (Page::Docs(None), None));
+        assert_eq!(hash_target("docs", String::new()), (Page::Docs(None), None));
+        assert_eq!(hash_target("", String::new()), (Page::Board, None));
     }
 }

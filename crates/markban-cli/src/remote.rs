@@ -3,7 +3,7 @@
 use markban_core::command::Command;
 use markban_core::fs::EXIT_INVALID;
 use markban_core::search::SearchResults;
-use markban_core::view::{BoardView, CardDetail};
+use markban_core::view::{BoardView, CardDetail, DocDetail};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
@@ -267,6 +267,15 @@ impl Remote {
     /// [`RemoteError`].
     pub fn card(&self, id: &str) -> Result<CardDetail, RemoteError> {
         let path = format!("{}/cards/{}", self.board_path()?, encode_segment(id));
+        self.get(&path)
+    }
+
+    /// One doc.
+    ///
+    /// # Errors
+    /// [`RemoteError`].
+    pub fn doc(&self, id: &str) -> Result<DocDetail, RemoteError> {
+        let path = format!("{}/docs/{}", self.board_path()?, encode_segment(id));
         self.get(&path)
     }
 
