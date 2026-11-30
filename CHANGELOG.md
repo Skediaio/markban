@@ -6,6 +6,8 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+## [0.3.0] - 2026-11-30
+
 ### Changed
 
 - Viewer: new look in light and dark (follows the system setting): a navy dark theme, rounded cards with a
@@ -50,5 +52,6 @@ First release.
 - Packages: `@markban/core` (WASM), `remark-markban`, `@markban/svelte` with a Vite plugin.
 - Release binaries for Linux, macOS and Windows and a one-line install for the CLI and the agent skill.
 
+[0.3.0]: https://github.com/Skediaio/markban/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Skediaio/markban/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Skediaio/markban/releases/tag/v0.1.0
