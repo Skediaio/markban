@@ -405,11 +405,13 @@ fn LaneGrid(view: BoardView, show_archived: bool, selected: Signal<Option<String
                                         }
                                     }
                                 },
-                                span { class: "lane-title",
-                                    {icon(if closed { "chevron-right" } else { "chevron-down" }, 16)}
-                                    span { class: "lane-name", "{name}" }
+                                span { class: "lane-head",
+                                    span { class: "lane-title",
+                                        {icon(if closed { "chevron-right" } else { "chevron-down" }, 16)}
+                                        span { class: "lane-name", "{name}" }
+                                    }
+                                    span { class: "lane-count", "{total}" }
                                 }
-                                span { class: "lane-count", "{total}" }
                             }
                             for (n , (_ , cards , muted)) in cols.iter().enumerate() {
                                 {

@@ -6,6 +6,11 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Fixed
+
+- Viewer: a board with lanes fills the screen and is the only thing that scrolls (no second page
+  scrollbar); the lane name stays in view while scrolling through a tall lane; thinner scrollbars.
+
 ## [0.5.2] - 2026-11-30
 
 ### Fixed

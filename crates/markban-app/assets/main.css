@@ -401,11 +401,25 @@ p.error { margin-top: 0; }
   align-items: start;
   width: max-content;
 }
+/* A laned board fills the rest of the screen and is the only thing that scrolls: the page itself
+   never gets a second scrollbar, and the column headers and lane labels stay in view. */
+.app:has(.columns.laned) {
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.app:has(.columns.laned) > * { flex: 0 0 auto; }
+.app:has(.columns.laned) > .columns.laned { flex: 1 1 auto; min-height: 0; }
 .columns.laned {
   overflow: auto;
-  max-height: max(320px, calc(100vh - 220px));
   padding-bottom: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--input-border) transparent;
 }
+/* The lane name follows while scrolling through a tall lane, just under the column headers. */
+.lane-head { position: sticky; top: 44px; display: flex; flex-direction: column; }
 .lane-corner { position: sticky; top: 0; left: 0; z-index: 4; background: var(--bg); }
 .lane-colhead {
   display: flex;
@@ -473,7 +487,7 @@ p.error { margin-top: 0; }
 
 @media (max-width: 600px) {
   .lane-grid { --label-w: 120px; }
-  .columns.laned { scroll-snap-type: none; max-height: max(320px, calc(100vh - 160px)); }
+  .columns.laned { scroll-snap-type: none; }
   .app { padding: 12px; }
   .columns { scroll-snap-type: x mandatory; }
   .column { flex-basis: 85vw; }
