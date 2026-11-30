@@ -6,6 +6,11 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Fixed
+
+- Viewer: a board with lanes snaps sideways to a column edge again, with a touchpad, wheel or finger as well
+  as after a mouse drag (just right of the lane labels; on phones, one column at a time).
+
 ## [0.7.3] - 2026-11-30
 
 ### Changed

@@ -11,6 +11,7 @@
   const stopGlide = () => {
     cancelAnimationFrame(glide);
     glide = 0;
+    for (const el of document.querySelectorAll(".columns.dragging")) el.classList.remove("dragging");
   };
 
   document.addEventListener("pointerdown", (e) => {
@@ -57,7 +58,6 @@
     const v = e.timeStamp - drag.lastT > 80 ? 0 : drag.v;
     drag = null;
     if (!moved) return;
-    columns.classList.remove("dragging");
     const swallow = (ev) => {
       ev.stopPropagation();
       ev.preventDefault();
@@ -87,6 +87,8 @@
       const t = Math.min(1, (now - start) / duration);
       columns.scrollLeft = from + (to - from) * (1 - Math.pow(1 - t, 3));
       glide = t < 1 ? requestAnimationFrame(step) : 0;
+      // Snapping (CSS) stays off until the glide has landed on its edge.
+      if (!glide) columns.classList.remove("dragging");
     };
     glide = requestAnimationFrame(step);
   };

@@ -494,7 +494,7 @@ p.error { margin-top: 0; }
 
 @media (max-width: 600px) {
   .lane-grid { --label-w: 120px; }
-  .columns.laned { scroll-snap-type: none; }
+  .columns.laned { scroll-padding-left: 0; }
   .app:has(.columns.laned) > :not(.columns) { margin-right: 12px; }
   .columns.laned .lane-grid { padding: 0 12px 12px 0; }
   .app { padding: 12px; }
@@ -522,4 +522,14 @@ p.error { margin-top: 0; }
   }
   .lane-head { position: static; flex-direction: row; align-items: baseline; gap: 8px; }
   .lane-label .lane-count { padding-left: 0; }
+}
+
+/* A laned board snaps sideways to the column edge just right of the sticky lane labels (on phones,
+   where the labels are headings, to the left edge); a mouse drag turns snapping off while it lasts
+   and eases to an edge itself. */
+.columns.laned { scroll-snap-type: x mandatory; scroll-padding-left: calc(var(--label-w, 160px) + 16px); }
+.columns.laned .lane-colhead { scroll-snap-align: start; }
+.columns.laned.dragging { scroll-snap-type: none; }
+@media (max-width: 600px) {
+  .columns.laned { scroll-padding-left: 0; }
 }
