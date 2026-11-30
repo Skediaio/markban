@@ -1,6 +1,6 @@
 //! Server side: board loading, markdown rendering, file watching and the revision counter.
 
-use crate::api::CardDetail;
+use crate::api::{CardDetail, HistoryCommit, Revs};
 use dioxus::server::axum::extract::Request;
 use dioxus::server::axum::http::StatusCode;
 use dioxus::server::axum::middleware::Next;
@@ -423,16 +423,33 @@ fn failed_view(message: String) -> BoardView {
     }
 }
 
-/// Loads the board in `dir` as a view. Problems become diagnostics; this never fails.
+/// Loads the board in `dir` as a view, with the fingerprint of every active card's file (the
+/// viewer's "changed since you last looked"). Problems become diagnostics; this never fails.
 #[must_use]
-pub fn load_view(dir: &Path) -> BoardView {
+pub fn load_view(dir: &Path) -> (BoardView, Revs) {
     match markban_core::fs::load(dir) {
-        Ok((Some(board), _)) => view_with_archived(&board),
-        Ok((None, diagnostics)) => BoardView {
-            diagnostics,
-            ..failed_view(String::new())
-        },
-        Err(e) => failed_view(e.to_string()),
+        Ok((Some(board), _)) => {
+            let revs = board
+                .cards
+                .iter()
+                .filter(|(_, card)| !card.is_archived())
+                .map(|(id, card)| {
+                    (
+                        id.clone(),
+                        markban_core::label::fingerprint(&card.to_bytes()),
+                    )
+                })
+                .collect();
+            (view_with_archived(&board), revs)
+        }
+        Ok((None, diagnostics)) => (
+            BoardView {
+                diagnostics,
+                ..failed_view(String::new())
+            },
+            Revs::new(),
+        ),
+        Err(e) => (failed_view(e.to_string()), Revs::new()),
     }
 }
 
@@ -488,6 +505,21 @@ pub fn load_card(dir: &Path, id: &str) -> Result<CardDetail, String> {
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| id.to_string());
     let lane = lane_of(&board, id);
+    let board_view = view(&board);
+    let lane_info = |lane_id: &str| {
+        board_view
+            .lanes
+            .iter()
+            .find(|l| l.id == lane_id)
+            .map(|l| (l.name.clone(), l.color.clone()))
+    };
+    let labels = markban_core::label::parse_labels(&text("labels"))
+        .into_iter()
+        .map(|l| {
+            let color = markban_core::label::label_color(&l).to_string();
+            (l, color)
+        })
+        .collect();
     Ok(CardDetail {
         id: id.to_string(),
         title,
@@ -496,6 +528,8 @@ pub fn load_card(dir: &Path, id: &str) -> Result<CardDetail, String> {
         lane: lane.map(|(name, _)| name),
         html: render_markdown(&card.body),
         archived: card.is_archived(),
+        labels,
+        for_lane: lane_info(&text("for")),
     })
 }
 
@@ -524,7 +558,28 @@ pub fn load_search(dir: &Path, query: &str) -> Result<SearchResults, String> {
 impl State {
     #[must_use]
     pub fn board_view(&self) -> BoardView {
-        load_view(&self.dir)
+        load_view(&self.dir).0
+    }
+
+    /// Whether the board lives in a git work tree with at least one commit.
+    pub async fn history_available(&self) -> bool {
+        let dir = self.dir.clone();
+        tokio::task::spawn_blocking(move || crate::history::head_sha(&dir).is_some())
+            .await
+            .unwrap_or(false)
+    }
+
+    /// The board's git history (empty without git). Runs on the blocking pool.
+    pub async fn history(&self) -> Vec<HistoryCommit> {
+        let dir = self.dir.clone();
+        tokio::task::spawn_blocking(move || crate::history::history(&dir).as_ref().clone())
+            .await
+            .unwrap_or_default()
+    }
+
+    /// The git history of one card, at most 20 commits.
+    pub async fn card_history(&self, id: &str) -> Vec<HistoryCommit> {
+        crate::history::card_history(&self.history().await, id)
     }
 
     /// # Errors
@@ -534,11 +589,12 @@ impl State {
     }
 
     /// Waits until the revision differs from `since` (at most 25 s), then returns it with the board.
-    pub async fn wait_for_change(&self, since: u64) -> (u64, BoardView) {
+    pub async fn wait_for_change(&self, since: u64) -> (u64, BoardView, Revs) {
         let mut rx = self.rx.clone();
         let _ = tokio::time::timeout(LONG_POLL, rx.wait_for(|rev| *rev != since)).await;
         let rev = *rx.borrow();
-        (rev, load_view(&self.dir))
+        let (view, revs) = load_view(&self.dir);
+        (rev, view, revs)
     }
 
     /// Searches the watched board for the words of `query`. The file work
@@ -741,7 +797,7 @@ mod tests {
         assert_eq!(lane("b"), None);
         assert_eq!(lane("c"), None);
         assert_eq!(lane("d").as_deref(), Some("User experience"));
-        let view = load_view(dir.path());
+        let (view, _) = load_view(dir.path());
         assert_eq!(view.lanes.len(), 1);
         assert_eq!(
             view.columns[0]
@@ -787,11 +843,50 @@ mod tests {
             "---\ntitle: A\ncolumn: todo\norder: 1000\narchived: true\n---\n",
         )
         .expect("a");
-        let view = load_view(dir.path());
+        let (view, _) = load_view(dir.path());
         let cards = &view.columns.first().expect("column").cards;
         assert_eq!(cards.len(), 1);
         assert!(cards.first().expect("card").archived);
         assert!(view.archived.is_empty());
+    }
+
+    #[test]
+    fn revs_follow_card_content_and_skip_archived_cards() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("cards")).expect("cards");
+        std::fs::write(
+            dir.path().join("board.md"),
+            "---\nmarkban: 0.1\ntitle: T\ncolumns:\n  - id: todo\n    name: Todo\nlanes:\n  - id: product\n    name: Product\n---\n",
+        )
+        .expect("board");
+        let card = |name: &str, text: &str| {
+            std::fs::write(dir.path().join(format!("cards/{name}.md")), text).expect("card");
+        };
+        card(
+            "a",
+            "---\ntitle: A\ncolumn: todo\nfor: product\nlabels: TP, bug\n---\n",
+        );
+        card("b", "---\ntitle: B\ncolumn: todo\narchived: true\n---\n");
+        let (_, first) = load_view(dir.path());
+        assert_eq!(first.keys().collect::<Vec<_>>(), ["a"]);
+        card(
+            "a",
+            "---\ntitle: A\ncolumn: todo\nfor: product\nlabels: TP, bug\n---\nBody\n",
+        );
+        let (_, second) = load_view(dir.path());
+        assert_ne!(first.get("a"), second.get("a"));
+        let detail = load_card(dir.path(), "a").expect("a");
+        assert_eq!(
+            detail.labels,
+            [
+                ("TP".to_string(), "amber".to_string()),
+                ("bug".to_string(), "red".to_string())
+            ]
+        );
+        assert_eq!(
+            detail.for_lane.map(|(name, _)| name).as_deref(),
+            Some("Product")
+        );
     }
 
     /// A board for the search tests: two cards mentioning the parser (one archived), one that

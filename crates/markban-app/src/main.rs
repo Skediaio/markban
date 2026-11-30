@@ -8,9 +8,14 @@ mod auth;
 #[cfg(feature = "server")]
 mod git;
 #[cfg(feature = "server")]
+mod history;
+#[cfg(feature = "server")]
 mod server;
 
-use api::{auth_enabled, get_card, search, wait_for_change};
+use api::{
+    HistoryChange, HistoryWhat, Revs, auth_enabled, get_card, get_card_history, get_history,
+    history_available, search, wait_for_change,
+};
 use dioxus::prelude::*;
 use markban_core::search::SearchResults;
 use markban_core::view::{BoardView, CardSummary};
@@ -18,6 +23,7 @@ use markban_core::view::{BoardView, CardSummary};
 const STYLE: Asset = asset!("/assets/main.css");
 const THEME: Asset = asset!("/assets/theme.js");
 const DRAG_SCROLL: Asset = asset!("/assets/drag-scroll.js");
+const SEEN: Asset = asset!("/assets/seen.js");
 
 #[cfg(not(feature = "server"))]
 fn main() {
@@ -67,14 +73,21 @@ fn App() -> Element {
     let mut error = use_signal(|| None::<String>);
     let selected = use_signal(|| None::<String>);
     let login = use_resource(auth_enabled);
+    // The card fingerprints for the "changed since you last looked" markers, and the board
+    // itself (for lane names and colours), shared with the card buttons through the context.
+    let mut revs = use_context_provider(|| Signal::new(Revs::new()));
+    use_context_provider(|| board);
+    let history_ok = use_resource(history_available);
+    let mut show_history = use_signal(|| false);
 
     // Long poll: each call returns when the server's revision changes (or after ~25 s).
     use_future(move || async move {
         loop {
             match wait_for_change(rev()).await {
-                Ok((new_rev, view)) => {
+                Ok((new_rev, view, new_revs)) => {
                     error.set(None);
                     rev.set(new_rev);
+                    revs.set(new_revs);
                     board.set(Some(view));
                 }
                 Err(e) => {
@@ -89,6 +102,7 @@ fn App() -> Element {
         document::Stylesheet { href: STYLE }
         document::Script { src: THEME }
         document::Script { src: DRAG_SCROLL, defer: true }
+        document::Script { src: SEEN, defer: true }
         document::Title { "Markban" }
         main { class: "app",
             div { class: "topbar",
@@ -97,6 +111,15 @@ fn App() -> Element {
                     span { class: "brand-name", "markban" }
                 }
                 div { class: "topbar-actions",
+                    if let Some(Ok(true)) = *history_ok.read() {
+                        button {
+                            class: "history-button",
+                            r#type: "button",
+                            onclick: move |_| show_history.set(true),
+                            {icon("history", 14)}
+                            "History"
+                        }
+                    }
                     button {
                         class: "theme-toggle",
                         r#type: "button",
@@ -120,6 +143,9 @@ fn App() -> Element {
                 Some(view) => rsx! { BoardPage { view, selected } },
                 None => rsx! { p { class: "loading", "Loading board..." } },
             }
+        }
+        if show_history() {
+            HistoryPanel { show: show_history, selected }
         }
         if let Some(id) = selected() {
             CardModal { id, rev: rev(), selected }
@@ -191,6 +217,23 @@ fn BoardPage(view: BoardView, selected: Signal<Option<String>>) -> Element {
                         onchange: move |e| show_archived.set(e.checked()),
                     }
                     "Show archived"
+                }
+                // Driven by assets/seen.js (browser-only state); hidden until something changed.
+                div { class: "seen-tools",
+                    button {
+                        class: "seen-filter",
+                        r#type: "button",
+                        hidden: true,
+                        "aria-pressed": "false",
+                        span { class: "seen-count" }
+                        " changed"
+                    }
+                    button {
+                        class: "seen-all",
+                        r#type: "button",
+                        hidden: true,
+                        "Mark all seen"
+                    }
                 }
             }
         }
@@ -325,9 +368,23 @@ fn SearchResultsPanel(
 
 /// One card button, shared by the plain columns and the lane grid.
 fn card_button(card: &CardSummary, mut selected: Signal<Option<String>>) -> Element {
+    let rev = try_consume_context::<Signal<Revs>>().and_then(|r| r.read().get(&card.id).cloned());
+    let for_lane = card.for_lane.as_deref().and_then(|id| {
+        let board = try_consume_context::<Signal<Option<BoardView>>>()?;
+        let board = board.read();
+        let lane = board.as_ref()?.lanes.iter().find(|l| l.id == id)?;
+        Some((lane.name.clone(), lane.color.clone()))
+    });
+    let labels = card
+        .labels
+        .iter()
+        .map(|l| (l.clone(), markban_core::label::label_color(l).to_string()))
+        .collect();
     rsx! {
         button {
             class: if card.archived { "card archived" } else { "card" },
+            "data-id": "{card.id}",
+            "data-rev": rev,
             onclick: {
                 let id = card.id.clone();
                 move |_| selected.set(Some(id.clone()))
@@ -336,7 +393,181 @@ fn card_button(card: &CardSummary, mut selected: Signal<Option<String>>) -> Elem
             if card.archived {
                 {archived_badge()}
             }
+            {chips(labels, for_lane)}
         }
+    }
+}
+
+/// The label chips (coloured by a hash of their text) and the "For: <lane>" pill (outlined, in
+/// the lane's colour). Renders nothing for a card with neither.
+fn chips(labels: Vec<(String, String)>, for_lane: Option<(String, String)>) -> Element {
+    if labels.is_empty() && for_lane.is_none() {
+        return VNode::empty();
+    }
+    rsx! {
+        span { class: "chips",
+            if let Some((name, color)) = for_lane {
+                span { class: "chip chip-for lane-c-{color}",
+                    {icon("user", 11)}
+                    "For: {name}"
+                }
+            }
+            for (label , color) in labels {
+                span { key: "{label}", class: "chip lane-c-{color}", "{label}" }
+            }
+        }
+    }
+}
+
+fn what_view(what: &HistoryWhat) -> Element {
+    let name = |n: &Option<String>| n.clone().unwrap_or_else(|| "none".to_string());
+    match what {
+        HistoryWhat::Added => rsx! { span { class: "history-what", "added" } },
+        HistoryWhat::Removed => rsx! { span { class: "history-what", "removed" } },
+        HistoryWhat::Archived => rsx! { span { class: "history-what", "archived" } },
+        HistoryWhat::Unarchived => rsx! { span { class: "history-what", "unarchived" } },
+        HistoryWhat::Edited => rsx! { span { class: "history-what", "edited" } },
+        HistoryWhat::BoardSettings => rsx! { span { class: "history-what", "board settings" } },
+        HistoryWhat::Moved { from, to } => rsx! {
+            span { class: "history-what",
+                "moved {from}"
+                {icon("arrow-right", 12)}
+                "{to}"
+            }
+        },
+        HistoryWhat::Lane { from, to } => rsx! {
+            span { class: "history-what",
+                "lane {name(from)}"
+                {icon("arrow-right", 12)}
+                "{name(to)}"
+            }
+        },
+    }
+}
+
+fn whats_view(change: &HistoryChange) -> Element {
+    rsx! {
+        span { class: "history-whats",
+            for (n , what) in change.what.iter().enumerate() {
+                span { key: "{n}", {what_view(what)} }
+            }
+        }
+    }
+}
+
+/// Whether the board view still has a card `id` (so a history row can open it).
+fn card_exists(id: &str) -> bool {
+    try_consume_context::<Signal<Option<BoardView>>>().is_some_and(|b| {
+        b.read().as_ref().is_some_and(|v| {
+            v.columns
+                .iter()
+                .flat_map(|c| &c.cards)
+                .chain(&v.unsorted)
+                .chain(&v.archived)
+                .any(|c| c.id == id)
+        })
+    })
+}
+
+/// The board's git history, grouped by day; a row opens its card.
+#[component]
+fn HistoryPanel(show: Signal<bool>, selected: Signal<Option<String>>) -> Element {
+    let history = use_resource(get_history);
+    rsx! {
+        div {
+            class: "overlay",
+            tabindex: "0",
+            onmounted: move |e| async move {
+                let _ = e.set_focus(true).await;
+            },
+            onclick: move |_| show.set(false),
+            onkeydown: move |e| {
+                if e.key() == Key::Escape {
+                    show.set(false);
+                }
+            },
+            div {
+                class: "modal history-panel",
+                role: "dialog",
+                "aria-modal": "true",
+                "aria-label": "History",
+                onclick: move |e| e.stop_propagation(),
+                button {
+                    class: "close",
+                    "aria-label": "Close",
+                    onclick: move |_| show.set(false),
+                    {icon("x", 20)}
+                }
+                h2 { "History" }
+                match &*history.read() {
+                    Some(Ok(commits)) if commits.is_empty() => rsx! {
+                        p { class: "loading", "Nothing in the last 30 days." }
+                    },
+                    Some(Ok(commits)) => rsx! {
+                        for (n , commit) in commits.iter().enumerate() {
+                            div { key: "{commit.sha}-{n}", class: "history-group",
+                                if n == 0 || commits.get(n - 1).is_none_or(|p| p.day != commit.day) {
+                                    h3 { class: "history-day", "{commit.day}" }
+                                }
+                                div { class: "history-commit",
+                                    p { class: "history-head",
+                                        span { class: "history-time", "{commit.time}" }
+                                        span { class: "history-author", "{commit.author}" }
+                                        span { class: "history-subject", "{commit.subject}" }
+                                    }
+                                    ul { class: "history-changes",
+                                        for (m , change) in commit.changes.iter().enumerate() {
+                                            li { key: "{m}", {history_row(change, show, selected)} }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    Some(Err(e)) => error_banner(e.to_string()),
+                    None => rsx! { p { class: "loading", "Loading..." } },
+                }
+            }
+        }
+    }
+}
+
+/// One changed card of a commit: a button that opens the card while it still exists.
+fn history_row(
+    change: &HistoryChange,
+    mut show: Signal<bool>,
+    mut selected: Signal<Option<String>>,
+) -> Element {
+    let open = change.id.clone().filter(|id| card_exists(id));
+    match open {
+        Some(id) => rsx! {
+            button {
+                class: "history-row",
+                r#type: "button",
+                onclick: move |_| {
+                    show.set(false);
+                    selected.set(Some(id.clone()));
+                },
+                span { class: "history-card",
+                    span { class: "history-title", "{change.title}" }
+                    if let Some(code) = &change.id {
+                        span { class: "card-id", "{code}" }
+                    }
+                }
+                {whats_view(change)}
+            }
+        },
+        None => rsx! {
+            span { class: "history-row static",
+                span { class: "history-card",
+                    span { class: "history-title", "{change.title}" }
+                    if let Some(code) = &change.id {
+                        span { class: "card-id", "{code}" }
+                    }
+                }
+                {whats_view(change)}
+            }
+        },
     }
 }
 
@@ -529,9 +760,15 @@ fn Column(
 #[component]
 fn CardModal(id: String, rev: u64, selected: Signal<Option<String>>) -> Element {
     // Re-fetch when the card or the board revision changes, so an open card stays current.
+    let card_id = id.clone();
+    let history_id = id.clone();
     let detail = use_resource(use_reactive!(|(id, rev)| async move {
         let _ = rev;
         get_card(id).await
+    }));
+    let history = use_resource(use_reactive!(|(history_id, rev)| async move {
+        let _ = rev;
+        get_card_history(history_id).await
     }));
     rsx! {
         div {
@@ -550,6 +787,7 @@ fn CardModal(id: String, rev: u64, selected: Signal<Option<String>>) -> Element 
                 class: "modal",
                 role: "dialog",
                 "aria-modal": "true",
+                "data-card": "{card_id}",
                 onclick: move |e| e.stop_propagation(),
                 button {
                     class: "close",
@@ -576,8 +814,27 @@ fn CardModal(id: String, rev: u64, selected: Signal<Option<String>>) -> Element 
                                 {archived_badge()}
                             }
                         }
+                        {chips(card.labels.clone(), card.for_lane.clone())}
                         hr { class: "divider" }
                         div { class: "markdown", dangerous_inner_html: "{card.html}" }
+                        if let Some(Ok(commits)) = &*history.read() {
+                            if !commits.is_empty() {
+                                section { class: "card-history",
+                                    h3 { "History" }
+                                    ul {
+                                        for (n , commit) in commits.iter().enumerate() {
+                                            li { key: "{n}",
+                                                span { class: "history-time", "{commit.day}, {commit.time}" }
+                                                span { class: "history-subject", "{commit.subject}" }
+                                                for change in commit.changes.iter() {
+                                                    {whats_view(change)}
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     },
                     Some(Err(e)) => error_banner(e.to_string()),
                     None => rsx! { p { class: "loading", "Loading..." } },
@@ -675,6 +932,19 @@ fn icon_with(name: &'static str, size: u32, class: &'static str) -> Element {
         },
         "moon" => rsx! {
             path { d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" }
+        },
+        "user" => rsx! {
+            path { d: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" }
+            circle { cx: "12", cy: "7", r: "4" }
+        },
+        "arrow-right" => rsx! {
+            path { d: "M5 12h14" }
+            path { d: "m12 5 7 7-7 7" }
+        },
+        "history" => rsx! {
+            path { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }
+            path { d: "M3 3v5h5" }
+            path { d: "M12 7v5l4 2" }
         },
         "rows-3" => rsx! {
             rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }

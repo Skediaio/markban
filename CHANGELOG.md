@@ -6,6 +6,22 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Added
+
+- Card keys `labels` (comma-separated short labels, `labels: TP, Billing`) and `for` (a lane id: the lane a card
+  is meant for), with warning `W006` for a `for` that is not a lane. `card.add` and `card.edit` take `labels`
+  and `for`; the CLI gets `--label` (repeatable), `--for`, `--no-labels` and `--no-for`, `ls --label X`, and
+  `ls`/`show` print them. Format version stays 0.1 (additive). `labels` and `for` appear in `ls --json` and
+  `show --json`.
+- Viewer: label chips on cards and in the card dialog (colour derived from the label text, the same on every
+  board) and a "For: <lane>" pill in that lane's colour.
+- Viewer: cards changed since you last looked get a dot; a header button "N changed" filters to them and "Mark
+  all seen" clears them. A card counts as seen only when its dialog is opened. Kept per browser, nothing is
+  written to the board.
+- Viewer: a "History" button (when the board is in a git work tree) lists the commits of the last 30 days
+  grouped by day, with what each did to the cards (added, moved, lane, archived, edited); a card's dialog lists
+  its own history. The hosted viewer now keeps the last 200 commits of the repository instead of one.
+
 ## [0.7.5] - 2026-11-30
 
 ### Fixed

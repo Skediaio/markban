@@ -829,3 +829,48 @@ fn lane_color_commands() {
         bad.stderr
     );
 }
+
+#[test]
+fn labels_and_for_flags() {
+    let dir = init_board();
+    ok(dir.path(), &["lane", "add", "Product"]);
+    assert_eq!(
+        ok(
+            dir.path(),
+            &[
+                "add", "Pay", "--id", "pay", "--label", "TP", "--label", "Billing", "--for",
+                "Product"
+            ]
+        ),
+        "pay\n"
+    );
+    ok(dir.path(), &["add", "Plain", "--id", "plain"]);
+    let ls = ok(dir.path(), &["ls"]);
+    assert!(ls.contains("pay  Pay  [TP,Billing]  for:product\n"), "{ls}");
+    assert!(ls.contains("plain  Plain\n"), "{ls}");
+    let filtered = ok(dir.path(), &["ls", "--label", "tp"]);
+    assert!(
+        filtered.contains("pay  Pay") && !filtered.contains("plain"),
+        "{filtered}"
+    );
+    let shown = ok(dir.path(), &["show", "pay"]);
+    assert!(
+        shown.contains("labels: TP, Billing\nfor: product\n"),
+        "{shown}"
+    );
+    let json = ok(dir.path(), &["show", "pay", "--json"]);
+    assert!(
+        json.contains(r#""labels":["TP","Billing"]"#) && json.contains(r#""for":"product""#),
+        "{json}"
+    );
+
+    ok(dir.path(), &["edit", "pay", "--label", "X"]);
+    assert!(read(dir.path(), "cards/pay.md").contains("labels: X\n"));
+    ok(dir.path(), &["edit", "pay", "--no-labels", "--no-for"]);
+    let text = read(dir.path(), "cards/pay.md");
+    assert!(!text.contains("labels") && !text.contains("for:"), "{text}");
+
+    let bad = mb(dir.path(), &["edit", "pay", "--for", "nope"]);
+    assert_ne!(bad.code, 0);
+    assert!(bad.stderr.contains("unknown lane"), "{}", bad.stderr);
+}

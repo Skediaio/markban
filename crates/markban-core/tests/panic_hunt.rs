@@ -84,6 +84,13 @@ fn opt() -> impl Strategy<Value = Option<String>> {
     prop_oneof![2 => Just(None), 3 => text().prop_map(Some)]
 }
 
+fn labels_opt() -> impl Strategy<Value = Option<Vec<String>>> {
+    prop_oneof![
+        2 => Just(None),
+        3 => proptest::collection::vec(text(), 0..4).prop_map(Some),
+    ]
+}
+
 fn command() -> impl Strategy<Value = Command> {
     prop_oneof![
         (text(), proptest::collection::vec(text(), 0..4))
@@ -92,6 +99,8 @@ fn command() -> impl Strategy<Value = Command> {
             text(),
             opt(),
             opt(),
+            labels_opt(),
+            opt(),
             opt(),
             opt(),
             any::<bool>(),
@@ -99,15 +108,19 @@ fn command() -> impl Strategy<Value = Command> {
             opt()
         )
             .prop_map(
-                |(title, column, lane, description, id, top, before, after)| Command::CardAdd {
-                    title,
-                    column,
-                    lane,
-                    description,
-                    id,
-                    top,
-                    before,
-                    after
+                |(title, column, lane, labels, for_lane, description, id, top, before, after)| {
+                    Command::CardAdd {
+                        title,
+                        column,
+                        lane,
+                        labels,
+                        for_lane,
+                        description,
+                        id,
+                        top,
+                        before,
+                        after,
+                    }
                 }
             ),
         (text(), opt(), opt(), any::<bool>(), opt(), opt()).prop_map(
@@ -120,12 +133,14 @@ fn command() -> impl Strategy<Value = Command> {
                 after
             }
         ),
-        (text(), opt(), opt(), opt(), opt()).prop_map(
-            |(id, title, description, append, if_unchanged)| Command::CardEdit {
+        (text(), opt(), opt(), opt(), labels_opt(), opt(), opt()).prop_map(
+            |(id, title, description, append, labels, for_lane, if_unchanged)| Command::CardEdit {
                 id,
                 title,
                 description,
                 append,
+                labels,
+                for_lane,
                 if_unchanged,
             }
         ),
@@ -233,6 +248,8 @@ fn added_titles_and_names_read_back_unchanged() {
                 title: title.into(),
                 column: None,
                 lane: None,
+                labels: None,
+                for_lane: None,
                 description: None,
                 id: None,
                 top: false,

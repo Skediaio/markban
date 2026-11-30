@@ -9,6 +9,7 @@ pub mod command;
 pub mod diagnostic;
 pub mod frontmatter;
 pub mod fs;
+pub mod label;
 pub mod order;
 pub mod search;
 

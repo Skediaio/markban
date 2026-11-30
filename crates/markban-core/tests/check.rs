@@ -29,7 +29,7 @@ fn demo_board_has_zero_diagnostics() {
 fn every_code_has_exactly_one_fixture_yielding_only_that_code() {
     let all = [
         "E001", "E002", "E003", "E004", "E005", "E006", "E007", "E008", "E009", "W001", "W002",
-        "W003", "W004", "W005",
+        "W003", "W004", "W005", "W006",
     ];
     for code in all {
         let dir = fixtures(&format!("invalid/{code}"));

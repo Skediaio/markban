@@ -3,6 +3,7 @@
 use crate::board::{Board, CardFile, LANE_COLORS};
 use crate::check::check;
 use crate::diagnostic::Diagnostic;
+use crate::label::parse_labels;
 use crate::order::Decimal;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -18,6 +19,12 @@ pub struct CardSummary {
     /// The card's lane id, only when it is a lane of the board; omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane: Option<String>,
+    /// The card's labels (see [`crate::label::parse_labels`]); omitted when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    /// The card's `for` lane id, only when it is a lane of the board; omitted otherwise.
+    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+    pub for_lane: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +73,12 @@ pub struct CardDetail {
     /// The card's `lane` value as written; omitted when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane: Option<String>,
+    /// The card's labels; omitted when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    /// The card's `for` value as written; omitted when it has none.
+    #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+    pub for_lane: Option<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -89,6 +102,8 @@ pub fn card(board: &Board, id: &str) -> Option<CardDetail> {
         sha256: crate::sha256_hex(&card.to_bytes()),
         archived: card.is_archived(),
         lane: text(card, "lane"),
+        labels: labels(card),
+        for_lane: text(card, "for"),
     })
 }
 
@@ -108,6 +123,10 @@ fn compare(a: &Entry, b: &Entry) -> Ordering {
 
 fn text(card: &CardFile, key: &str) -> Option<String> {
     card.get(key)?.ok().filter(|v| !v.is_empty())
+}
+
+fn labels(card: &CardFile) -> Vec<String> {
+    text(card, "labels").map_or_else(Vec::new, |v| parse_labels(&v))
 }
 
 /// The colour of the lane at `index`: its own valid colour, else the positional one.
@@ -169,6 +188,8 @@ fn build(board: &Board, include_archived: bool) -> BoardView {
             title: text(card, "title").unwrap_or_else(|| id.clone()),
             archived: include_archived && card.is_archived(),
             lane: text(card, "lane").filter(|l| lanes.iter().any(|(id, _)| id == l)),
+            labels: labels(card),
+            for_lane: text(card, "for").filter(|l| lanes.iter().any(|(id, _)| id == l)),
         };
         if !include_archived && card.is_archived() {
             archived.push(summary);

@@ -56,6 +56,9 @@ pub enum Cmd {
         /// Only cards in this lane (id or name).
         #[arg(long, value_name = "LANE", conflicts_with = "archived")]
         lane: Option<String>,
+        /// Only cards with this label (case-insensitive).
+        #[arg(long, value_name = "LABEL", conflicts_with = "archived")]
+        label: Option<String>,
         /// Print the board view as JSON.
         #[arg(long)]
         json: bool,
@@ -85,6 +88,12 @@ pub enum Cmd {
         /// Lane id or name (default: no lane).
         #[arg(short, long, value_name = "LANE")]
         lane: Option<String>,
+        /// A label for the card (repeatable).
+        #[arg(long = "label", value_name = "LABEL")]
+        labels: Vec<String>,
+        /// The lane (id or name) the card is meant for.
+        #[arg(long = "for", value_name = "LANE")]
+        for_lane: Option<String>,
         /// Description text, or `-` to read it from stdin.
         #[arg(short, long, value_name = "TEXT")]
         description: Option<String>,
@@ -119,6 +128,18 @@ pub enum Cmd {
         /// Append a line to the description, or `-` to read it from stdin.
         #[arg(long, value_name = "TEXT", conflicts_with = "description")]
         append: Option<String>,
+        /// Replace the card's labels; repeatable.
+        #[arg(long = "label", value_name = "LABEL", conflicts_with = "no_labels")]
+        labels: Vec<String>,
+        /// Remove all labels.
+        #[arg(long)]
+        no_labels: bool,
+        /// The lane (id or name) the card is meant for.
+        #[arg(long = "for", value_name = "LANE", conflicts_with = "no_for")]
+        for_lane: Option<String>,
+        /// Remove the `for` lane.
+        #[arg(long)]
+        no_for: bool,
         /// Refuse (exit 3) unless the card still has this sha256, as `show --json` printed it.
         #[arg(long, value_name = "SHA256")]
         if_unchanged: Option<String>,

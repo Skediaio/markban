@@ -1,7 +1,8 @@
 //! Serves a board that lives in a git repository (`MARKBAN_GIT_URL`).
 //!
-//! At start the repository is cloned shallowly; then every interval it is fetched (`--depth 1`)
-//! and reset hard to the remote branch. The viewer never writes, so the reset is safe. The file
+//! At start the repository is cloned shallowly (the last [`DEPTH`] commits, enough for the
+//! viewer's History); then every interval it is fetched likewise and reset hard to the remote
+//! branch. The viewer never writes, so the reset is safe. The file
 //! watcher sees the changed files and the page refreshes as for a local board.
 //!
 //! A token (`MARKBAN_GIT_TOKEN`) goes to git as an `http.extraHeader` through the
@@ -11,6 +12,9 @@
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+
+/// How many commits the clone keeps: the History view lists at most 200.
+const DEPTH: &str = "200";
 
 /// Where and how to fetch the board.
 #[derive(Debug, Clone)]
@@ -98,7 +102,7 @@ impl GitSource {
                 "clone",
                 "--quiet",
                 "--depth",
-                "1",
+                DEPTH,
                 "--single-branch",
                 "--branch",
                 branch,
@@ -112,7 +116,7 @@ impl GitSource {
         vec![
             self.command(&["-C", &dir, "remote", "set-url", "origin", &self.url]),
             self.command(&[
-                "-C", &dir, "fetch", "--quiet", "--depth", "1", "origin", "--", &refspec,
+                "-C", &dir, "fetch", "--quiet", "--depth", DEPTH, "origin", "--", &refspec,
             ]),
             self.command(&["-C", &dir, "reset", "--quiet", "--hard", &target]),
         ]

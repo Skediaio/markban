@@ -611,20 +611,26 @@ fn for_log(cmd: &Command) -> Command {
             columns.iter_mut().for_each(clip);
         }
         Command::CardAdd {
-            title, description, ..
+            title,
+            description,
+            labels,
+            ..
         } => {
             clip(title);
             clip_opt(description);
+            labels.iter_mut().flatten().for_each(clip);
         }
         Command::CardEdit {
             title,
             description,
             append,
+            labels,
             ..
         } => {
             clip_opt(title);
             clip_opt(description);
             clip_opt(append);
+            labels.iter_mut().flatten().for_each(clip);
         }
         Command::ColumnAdd { name, .. }
         | Command::ColumnRename { name, .. }
@@ -1142,6 +1148,8 @@ mod tests {
             title: None,
             description: Some(long.clone()),
             append: Some("short".into()),
+            labels: None,
+            for_lane: None,
             if_unchanged: None,
         };
         run_and_log(data.path(), "acme", "anna", &[cmd], u64::MAX, || {

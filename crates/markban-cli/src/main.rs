@@ -345,12 +345,14 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
             column,
             archived,
             lane,
+            label,
             json,
         } => ls(
             &target.view()?,
             &LsFilter {
                 column: column.as_deref(),
                 lane: lane.as_deref(),
+                label: label.as_deref(),
                 archived,
             },
             json,
@@ -365,6 +367,8 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
             title,
             column,
             lane,
+            labels,
+            for_lane,
             description,
             id,
             position: Position { top, before, after },
@@ -374,6 +378,8 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
                 title,
                 column,
                 lane,
+                labels: Some(labels).filter(|l| !l.is_empty()),
+                for_lane,
                 description,
                 id,
                 top,
@@ -400,6 +406,10 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
             title,
             description,
             append,
+            labels,
+            no_labels,
+            for_lane,
+            no_for,
             if_unchanged,
         } => {
             let description = text_arg(description)?;
@@ -409,6 +419,16 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
                 title,
                 description,
                 append,
+                labels: if no_labels {
+                    Some(Vec::new())
+                } else {
+                    Some(labels).filter(|l| !l.is_empty())
+                },
+                for_lane: if no_for {
+                    Some(String::new())
+                } else {
+                    for_lane
+                },
                 if_unchanged,
             })?;
         }
@@ -521,6 +541,7 @@ fn json_line<T: serde::Serialize>(value: &T) -> Result<String, Fail> {
 struct LsFilter<'a> {
     column: Option<&'a str>,
     lane: Option<&'a str>,
+    label: Option<&'a str>,
     archived: bool,
 }
 
@@ -533,12 +554,21 @@ fn ls(board_view: &BoardView, filter: &LsFilter<'_>, json: bool) -> Result<(), F
     Ok(())
 }
 
-/// `<id>  <title>`, plus `  [<lane>]` for a card in a lane.
+/// `<id>  <title>`, plus `  [<lane>]` for a card in a lane, `  [<label>,<label>]` for its
+/// labels and `  for:<lane>` when it is meant for a lane.
 fn card_line(card: &CardSummary) -> String {
-    match &card.lane {
-        Some(lane) => format!("{}  {}  [{lane}]\n", card.id, card.title),
-        None => format!("{}  {}\n", card.id, card.title),
+    let mut line = format!("{}  {}", card.id, card.title);
+    if let Some(lane) = &card.lane {
+        line.push_str(&format!("  [{lane}]"));
     }
+    if !card.labels.is_empty() {
+        line.push_str(&format!("  [{}]", card.labels.join(",")));
+    }
+    if let Some(lane) = &card.for_lane {
+        line.push_str(&format!("  for:{lane}"));
+    }
+    line.push('\n');
+    line
 }
 
 fn render_ls(view: &BoardView, filter: &LsFilter<'_>) -> Result<String, Fail> {
@@ -570,7 +600,12 @@ fn render_ls(view: &BoardView, filter: &LsFilter<'_>) -> Result<String, Fail> {
         ),
         None => None,
     };
-    let in_lane = |card: &&CardSummary| lane_id.is_none_or(|id| card.lane.as_deref() == Some(id));
+    let in_lane = |card: &&CardSummary| {
+        lane_id.is_none_or(|id| card.lane.as_deref() == Some(id))
+            && filter
+                .label
+                .is_none_or(|f| card.labels.iter().any(|l| l.eq_ignore_ascii_case(f)))
+    };
     let unsorted_only = filter
         .column
         .is_some_and(|f| f.eq_ignore_ascii_case("unsorted"));
@@ -645,6 +680,12 @@ fn show(card: &CardDetail, json: bool) -> Result<(), Fail> {
     );
     if let Some(lane) = &card.lane {
         out.push_str(&format!("lane: {lane}\n"));
+    }
+    if !card.labels.is_empty() {
+        out.push_str(&format!("labels: {}\n", card.labels.join(", ")));
+    }
+    if let Some(lane) = &card.for_lane {
+        out.push_str(&format!("for: {lane}\n"));
     }
     if !card.description.is_empty() {
         out.push('\n');

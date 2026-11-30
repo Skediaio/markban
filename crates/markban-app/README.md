@@ -75,6 +75,22 @@ user `x-access-token`) through the `GIT_CONFIG_*` environment variables: never i
 arguments or the logs, and git messages are redacted before they are logged. A failed fetch is logged and
 retried; the last good board keeps being served.
 
+## Cards: labels, "For" and changes
+
+A card's `labels` show as small chips (colour from a hash of the label text) and its `for` lane as an outlined
+"For: <lane>" pill in that lane's colour. Cards whose file changed since you last opened them get a dot; the
+header offers "N changed" (filter to them) and "Mark all seen". A card is marked seen only when its dialog is
+opened. This is kept in the browser's `localStorage` per page path (`markban-seen:<path>`); the viewer never
+writes to the board.
+
+## History
+
+When the board directory is inside a git work tree with commits (the hosted viewer's clone, or a local board in a
+repository), the header shows "History": the commits of the last 30 days (at most 200) that touched the board,
+grouped by day, with the cards each one added, removed, moved, archived or edited. A row opens the card; a card's
+dialog lists its own last 20 changes. It reads `git log` (no shell, 10 second timeout) and caches on the HEAD
+sha. The hosted clone keeps the last 200 commits. Outside git there is no button.
+
 ## Security
 
 - **Host check (DNS rebinding).** Every request must carry a `Host` of `localhost`, `127.0.0.1` or `[::1]`

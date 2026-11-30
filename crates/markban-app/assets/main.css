@@ -73,7 +73,7 @@ body {
   color: #ffffff;
 }
 .brand-name { font-size: 16px; font-weight: 600; }
-.logout {
+.logout, .history-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -84,6 +84,9 @@ body {
   font-size: 13px;
   font-weight: 500;
   text-decoration: none;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
 }
 .topbar-actions { display: flex; align-items: center; gap: 8px; }
 .theme-toggle {
@@ -100,7 +103,7 @@ body {
 .theme-toggle .icon { display: none; }
 .theme-toggle:not([data-mode]) .icon-monitor, .theme-toggle[data-mode="system"] .icon-monitor,
 .theme-toggle[data-mode="light"] .icon-sun, .theme-toggle[data-mode="dark"] .icon-moon { display: block; }
-.theme-toggle:hover, .theme-toggle:focus-visible, .logout:hover, .logout:focus-visible { border-color: var(--accent); color: var(--text); outline: none; }
+.theme-toggle:hover, .theme-toggle:focus-visible, .logout:hover, .logout:focus-visible, .history-button:hover, .history-button:focus-visible { border-color: var(--accent); color: var(--text); outline: none; }
 
 .board-head h1 { margin: 0 0 4px; font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
 .description { margin: 0 0 16px; color: var(--muted); white-space: pre-wrap; }
@@ -533,3 +536,95 @@ p.error { margin-top: 0; }
 @media (max-width: 600px) {
   .columns.laned { scroll-padding-left: 0; }
 }
+
+/* Label chips and the "For" pill on cards and in the dialog. Colours come from the lane tokens. */
+.chips { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 8px; }
+.modal > .chips { margin: 10px 0 0; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--column);
+  color: var(--muted);
+}
+.chip[class*="lane-c-"] { background: var(--lane-bg); color: var(--lane); }
+.chip-for[class*="lane-c-"] { background: transparent; border-color: var(--lane); }
+
+/* "Changed since you last looked" (assets/seen.js): a dot on the card, a filter in the tools. */
+.card { position: relative; }
+.card.changed::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.card.changed { padding-right: 24px; }
+.seen-tools { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.seen-tools [hidden] { display: none !important; }
+.seen-filter, .seen-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--input-border);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.seen-filter { border-color: var(--accent); color: var(--accent); }
+.seen-filter[aria-pressed="true"] { background: var(--accent-bg); }
+.seen-filter:hover, .seen-all:hover, .seen-filter:focus-visible, .seen-all:focus-visible { border-color: var(--accent); outline: none; }
+.seen-only .columns li:has(> .card:not(.changed)) { display: none; }
+
+/* History panel and a card's own history. */
+.history-panel h2 { margin: 0 48px 12px 0; }
+.history-day { margin: 20px 0 8px; font-size: 13px; font-weight: 650; color: var(--muted); text-transform: none; }
+.history-commit { padding: 8px 0; border-top: 1px solid var(--divider); }
+.history-head { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0 0 4px; font-size: 14px; }
+.history-time { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
+.history-author { font-weight: 600; }
+.history-subject { min-width: 0; overflow-wrap: anywhere; }
+.history-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+button.history-row { cursor: pointer; }
+button.history-row:hover, button.history-row:focus-visible { background: var(--column); outline: none; }
+.history-card { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; }
+.history-title { font-weight: 500; overflow-wrap: anywhere; }
+.history-whats { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; color: var(--muted); }
+.history-what { display: inline-flex; align-items: center; gap: 4px; }
+.card-history { margin-top: 24px; }
+.card-history h3 { margin: 0 0 8px; font-size: 14px; }
+.card-history ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
+.card-history li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }

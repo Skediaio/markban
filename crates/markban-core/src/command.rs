@@ -7,6 +7,7 @@ use crate::board::{Board, BoardError, BoardFile, CardFile, LANE_COLORS};
 use crate::check::{SUPPORTED_VERSION, check};
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::id::{MAX_ID_LEN, is_valid_id, slug};
+use crate::label::label_problem;
 use crate::order::{self, Decimal, OrderError};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -35,6 +36,12 @@ pub enum Command {
         column: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lane: Option<String>,
+        /// The card's labels (each at most 32 characters, no comma or line break).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        labels: Option<Vec<String>>,
+        /// A lane id or name: the lane the card is meant for.
+        #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+        for_lane: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,6 +77,12 @@ pub enum Command {
         description: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         append: Option<String>,
+        /// Replaces the labels; an empty list removes the `labels` key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        labels: Option<Vec<String>>,
+        /// A lane id or name; `""` removes the `for` key; absent keeps it.
+        #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
+        for_lane: Option<String>,
         /// Optimistic check: the SHA-256 (hex) of the card file as last read (`show --json`
         /// gives it). A mismatch refuses the edit with [`CommandError::CardChanged`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -350,6 +363,8 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
             title,
             column,
             lane,
+            labels,
+            for_lane,
             description,
             id,
             top,
@@ -360,10 +375,14 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
             card_add(
                 board,
                 title,
-                column.as_deref(),
-                lane.as_deref(),
-                description.as_deref(),
-                id.as_deref(),
+                &CardAddParams {
+                    column: column.as_deref(),
+                    lane: lane.as_deref(),
+                    labels: labels.as_deref(),
+                    for_lane: for_lane.as_deref(),
+                    description: description.as_deref(),
+                    id: id.as_deref(),
+                },
                 pos,
             )?
         }
@@ -384,14 +403,20 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
             title,
             description,
             append,
+            labels,
+            for_lane,
             if_unchanged,
         } => {
             card_edit(
                 board,
                 id,
-                title.as_deref(),
-                description.as_deref(),
-                append.as_deref(),
+                &CardEditParams {
+                    title: title.as_deref(),
+                    description: description.as_deref(),
+                    append: append.as_deref(),
+                    labels: labels.as_deref(),
+                    for_lane: for_lane.as_deref(),
+                },
                 if_unchanged.as_deref(),
             )?;
             id.clone()
@@ -624,6 +649,67 @@ fn resolve_lane_param(board: &Board, wanted: &str) -> Result<Option<String>, Com
     }
 }
 
+/// Validates labels and joins them into the value of the `labels` key.
+fn labels_value(labels: &[String]) -> Result<Vec<String>, CommandError> {
+    let mut out: Vec<String> = Vec::new();
+    for label in labels {
+        if let Some(problem) = label_problem(label) {
+            return Err(CommandError::Invalid(format!(
+                "label '{}' {problem}; a label is short text without a comma or line break",
+                flat(label)
+            )));
+        }
+        let label = label.trim();
+        if !out.iter().any(|seen| seen == label) {
+            out.push(label.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// Writes `key` after the first of the `anchors` the card has (it goes last without any).
+fn set_after_any(
+    card: &mut CardFile,
+    key: &str,
+    value: &str,
+    anchors: &[&str],
+) -> Result<(), CommandError> {
+    let fm = broken(card)?;
+    let anchor = anchors
+        .iter()
+        .find(|a| fm.get(a).is_some())
+        .copied()
+        .unwrap_or("column");
+    fm.set_after(key, value, anchor)
+        .map_err(|e| CommandError::Invalid(e.to_string()))
+}
+
+/// Writes the `labels` key (none removes it).
+fn set_labels(card: &mut CardFile, labels: &[String]) -> Result<(), CommandError> {
+    if labels.is_empty() {
+        broken(card)?.remove("labels");
+        Ok(())
+    } else {
+        set_after_any(
+            card,
+            "labels",
+            &labels.join(", "),
+            &["for", "lane", "column"],
+        )
+    }
+}
+
+/// Writes the `for` key (none removes it).
+fn set_for(card: &mut CardFile, lane: Option<&str>) -> Result<(), CommandError> {
+    match lane {
+        Some(lane) => set_after_any(card, "for", lane, &["lane", "column"]),
+        None => {
+            broken(card)?.remove("for");
+            Ok(())
+        }
+    }
+}
+
 fn card_column(card: &CardFile) -> Option<String> {
     card.get("column")?.ok().filter(|v| !v.is_empty())
 }
@@ -751,20 +837,40 @@ fn body_of(text: &str, eol: &str) -> String {
 
 // ---- cards ----
 
+/// The optional fields of `card.add`.
+struct CardAddParams<'a> {
+    column: Option<&'a str>,
+    lane: Option<&'a str>,
+    labels: Option<&'a [String]>,
+    for_lane: Option<&'a str>,
+    description: Option<&'a str>,
+    id: Option<&'a str>,
+}
+
 fn card_add(
     board: &mut Board,
     title: &str,
-    column: Option<&str>,
-    lane: Option<&str>,
-    description: Option<&str>,
-    id: Option<&str>,
+    params: &CardAddParams<'_>,
     pos: Option<Position>,
 ) -> Result<String, CommandError> {
+    let CardAddParams {
+        column,
+        lane,
+        labels,
+        for_lane,
+        description,
+        id,
+    } = *params;
     one_line("title", title)?;
     let lane = lane
         .map(|l| resolve_lane_param(board, l))
         .transpose()?
         .flatten();
+    let for_lane = for_lane
+        .map(|l| resolve_lane_param(board, l))
+        .transpose()?
+        .flatten();
+    let labels = labels.map(labels_value).transpose()?.unwrap_or_default();
     let column = match column {
         Some(c) => resolve_column(board, c)?,
         None => columns(board)
@@ -795,6 +901,10 @@ fn card_add(
     if let Some(lane) = &lane {
         set_lane(&mut card, Some(lane))?;
     }
+    if let Some(for_lane) = &for_lane {
+        set_for(&mut card, Some(for_lane))?;
+    }
+    set_labels(&mut card, &labels)?;
     set_order(&mut card, order.as_ref())?;
     card.body = body_of(description.unwrap_or(""), "\n");
     board.cards.insert(id.clone(), card);
@@ -893,19 +1003,41 @@ fn card_unarchive(board: &mut Board, id: &str) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// The fields `card.edit` can change.
+struct CardEditParams<'a> {
+    title: Option<&'a str>,
+    description: Option<&'a str>,
+    append: Option<&'a str>,
+    labels: Option<&'a [String]>,
+    for_lane: Option<&'a str>,
+}
+
 fn card_edit(
     board: &mut Board,
     id: &str,
-    title: Option<&str>,
-    description: Option<&str>,
-    append: Option<&str>,
+    params: &CardEditParams<'_>,
     if_unchanged: Option<&str>,
 ) -> Result<(), CommandError> {
-    if title.is_none() && description.is_none() && append.is_none() {
+    let CardEditParams {
+        title,
+        description,
+        append,
+        labels,
+        for_lane,
+    } = *params;
+    if title.is_none()
+        && description.is_none()
+        && append.is_none()
+        && labels.is_none()
+        && for_lane.is_none()
+    {
         return Err(CommandError::Invalid(
-            "nothing to change: give `title`, `description` and/or `append`".into(),
+            "nothing to change: give `title`, `description`, `append`, `labels` and/or `for`"
+                .into(),
         ));
     }
+    let labels = labels.map(labels_value).transpose()?;
+    let for_lane = for_lane.map(|l| resolve_lane_param(board, l)).transpose()?;
     if let Some(title) = title {
         one_line("title", title)?;
     }
@@ -929,6 +1061,12 @@ fn card_edit(
     let eol = broken(card)?.dominant_eol();
     if let Some(title) = title {
         set(card, "title", title)?;
+    }
+    if let Some(for_lane) = for_lane {
+        set_for(card, for_lane.as_deref())?;
+    }
+    if let Some(labels) = labels {
+        set_labels(card, &labels)?;
     }
     if let Some(description) = description {
         card.body = body_of(description, eol);
@@ -1034,6 +1172,12 @@ fn lane_remove(
                 .get_mut(&id)
                 .ok_or_else(|| CommandError::UnknownCard(flat(&id)))?;
             set_lane(card, target.as_deref())?;
+        }
+    }
+    // Cards meant for the lane lose their `for` key: the lane is gone.
+    for card in board.cards.values_mut() {
+        if card.get("for").and_then(Result::ok).as_deref() == Some(lane.as_str()) {
+            set_for(card, None)?;
         }
     }
     board.board.remove_lane(&lane)?;

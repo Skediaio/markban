@@ -51,9 +51,9 @@ The person steering you may never use git themselves (a designer, a product mana
 ## 3. Commands
 
 ```
-markban add "Title" [-c <column>] [-l <lane>] [-d "text" | -d -] [--top | --before <id> | --after <id>]
+markban add "Title" [-c <column>] [-l <lane>] [--label <L>]... [--for <lane>] [-d "text" | -d -] [--top | --before <id> | --after <id>]
 markban mv <id> [<column>] [-l <lane> | --no-lane] [--top | --before <id> | --after <id>]
-markban edit <id> [--title "..."] [-d "..." | -d - | --append "..." | --append -] [--if-unchanged <sha256>]
+markban edit <id> [--title "..."] [-d "..." | -d - | --append "..." | --append -] [--label <L>]... [--no-labels] [--for <lane> | --no-for] [--if-unchanged <sha256>]
 markban rm <id>
 markban archive <id>            # done: hide the card, keep its file, column and place
 markban unarchive <id>          # back in its old column and place
@@ -62,13 +62,15 @@ markban col rm <column> [--move-to <column>]
 markban lane add "Name" [--before <lane>] | lane rename <lane> "Name" | lane mv <lane> [--before <lane>]
 markban lane color <lane> <color|"">   # blue violet amber green red teal slate; lane add --color X
 markban lane rm <lane> [--move-to <lane>]
-markban ls [<column>] [--lane <lane>]   # a card in a lane ends with [<lane id>]
+markban ls [<column>] [--lane <lane>] [--label <L>]   # a card in a lane ends with [<lane id>], then [labels] and for:<lane>
 markban search <term> [<term>…]     # find cards by content; all terms must match, archived included
 markban check                     # all diagnostics; exit 1 when the board has errors
 markban log -n 10                 # server mode only: who changed what
 ```
 
 - A column is given by id or name, case-insensitive (`doing`, `Doing`).
+- `--label` (repeatable) sets short labels such as a feature id (`--label TP`); `--for <lane>` marks the lane
+  (team) a card waits for, shown as "For: <lane>" in the viewer. `--no-labels` and `--no-for` clear them.
 - A lane (swimlane) groups cards across the columns and is optional; it is given by id or name too.
   `markban mv <id> -l <lane>` changes only the lane: column and place stay. `--no-lane` takes a card out.
 - A card id is the file name without `.md` (`fix-login-timeout`). It never changes, even when the title does.
@@ -88,7 +90,8 @@ EOF
 
 Command names: `card.add`, `card.move`, `card.edit`, `card.remove`, `card.archive`, `card.unarchive`,
 `column.add`, `column.rename`, `column.move`, `column.remove`, `lane.add`, `lane.rename`, `lane.move`,
-`lane.remove`, `lane.color` (`card.add` and `card.move` take `lane`; `""` clears it). On an error the output names the failing line;
+`lane.remove`, `lane.color` (`card.add` and `card.move` take `lane`; `""` clears it; `card.add` and `card.edit`
+take `labels` (array; empty clears) and `for` (lane; `""` clears)). On an error the output names the failing line;
 nothing was changed.
 
 ## 5. Exit codes

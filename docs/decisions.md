@@ -4,6 +4,26 @@ Decisions taken, newest first, each with its reason. Open decisions at the botto
 
 ## Taken
 
+### 2026-11-30: Labels, `for`, change dots and History in the viewer
+
+- **`labels` is a comma list in one plain value** because the frontmatter subset has no card lists. Items are
+  split, trimmed, deduplicated; a label never holds a comma. Additive, so the format stays 0.1 and older tools
+  keep the key as an unknown one.
+- **`for` points at a lane**, so the badge reuses lane names and colours and `W006` can check it. Removing a lane
+  removes the `for` key of cards meant for it.
+- **A label's colour is derived from its text**: FNV-1a (64 bit, not std's randomized hasher) of the label
+  modulo the 7 named lane colours (`markban_core::label::label_color`). The same label has the same colour on
+  every board and in every tool, with nothing stored.
+- **"Changed since you last looked" is per browser by design**: the viewer is read-only and has no users, so the
+  seen state lives in `localStorage`, never in the board. The fingerprint is a hash of the card file's content
+  (FNV-1a), not a modification time, because a git checkout resets mtimes. A card counts as seen only when its
+  dialog is opened, so an idle visit or a scroll loses nothing.
+- **History comes from git** because the files are the truth and the hosted viewer already reads a git checkout;
+  commits are the record of who changed what. A board outside a git work tree shows no History button, never an
+  error. The hosted clone keeps the last 200 commits (was 1), the most History lists; the oldest commit of a
+  shallow clone is left out because it would show the whole board as added. Card titles in an entry come from the
+  patch, falling back to the current title.
+
 ### 2026-11-30: Swimlanes are a `lane:` key on the card and a `lanes:` list in `board.md`
 
 Lanes group cards across all columns (per theme, team or urgency). A card's lane is the optional frontmatter

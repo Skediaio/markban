@@ -286,6 +286,27 @@ fn check_card<'a>(
         Ok(_) => {}
     }
 
+    match value(card, "for") {
+        Err(e) => push(Code::E009, fm.line_of("for"), e.to_string()),
+        Ok(Some(l)) if !lane_ids.contains(&l) => push(
+            Code::W006,
+            fm.line_of("for"),
+            format!(
+                "card for '{l}' is not a lane; lanes: {}; the card counts as not for a lane",
+                if lane_ids.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    lane_ids.join(", ")
+                }
+            ),
+        ),
+        Ok(_) => {}
+    }
+
+    if let Err(e) = value(card, "labels") {
+        push(Code::E009, fm.line_of("labels"), e.to_string());
+    }
+
     match value(card, "archived") {
         Err(e) => push(Code::E009, fm.line_of("archived"), e.to_string()),
         // `value` returns `Ok(None)` for an absent key and for an empty one (both fine), and

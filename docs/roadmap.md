@@ -69,7 +69,9 @@ Optional. Each one needs a decision in `docs/decisions.md` and, for anything tou
 - **Visual labels for the viewer.** Coloured tags on cards (for example Billing, Design system, Website)
   and small status badges (blocked, P0 to P3, agent or person assigned), to see the board at a glance. Front end
   only at first: labels are read from the frontmatter and do not change the format if they reuse existing keys.
-  Ties in with format v0.2 (labels, assignee) in the milestone table.
+  Ties in with format v0.2 (labels, assignee) in the milestone table. Done: `labels` and `for` card keys with
+  coloured chips and a "For: <lane>" pill; "changed since you last looked" dots; a History view from git (all in
+  the Unreleased changelog). Still open: status badges (blocked, P0 to P3), assignee.
 - **Vertical categories (swimlanes).** Built as lanes in v0.4.0 (see `docs/decisions.md`). Still open: WIP
   limits per lane, and whether a sprint is a lane or a label.
 - **WIP limits.** Already mentioned as out of scope in `spec/SPEC.md`; the mock-up shows them per column

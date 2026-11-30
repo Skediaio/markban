@@ -65,6 +65,8 @@ Releases and what changed in each: [`CHANGELOG.md`](CHANGELOG.md). What is plann
 [`docs/roadmap.md`](docs/roadmap.md); decisions and their reasons: [`docs/decisions.md`](docs/decisions.md).
 
 - **Format spec**: [`spec/SPEC.md`](spec/SPEC.md)
+- **Viewer**: card labels, "For: <lane>" pills, "changed since you last looked" dots and a git-based History;
+  see [`crates/markban-app/README.md`](crates/markban-app/README.md)
 - **Example board**: [`examples/demo-board`](examples/demo-board)
 - **Rules for agents and contributors**: [`AGENTS.md`](AGENTS.md)
 
