@@ -340,6 +340,18 @@ fn card_button(card: &CardSummary, mut selected: Signal<Option<String>>) -> Elem
     }
 }
 
+/// Most cards a lane cell shows before "Show N more".
+const CELL_PREVIEW: usize = 3;
+
+/// `(shown, hidden)` card counts of a lane cell with `len` cards.
+fn cell_preview(len: usize, expanded: bool) -> (usize, usize) {
+    if expanded || len <= CELL_PREVIEW {
+        (len, 0)
+    } else {
+        (CELL_PREVIEW, len - CELL_PREVIEW)
+    }
+}
+
 /// The board with swimlanes: a header row, then one row per lane (and "No lane" last when some
 /// card has none). Cells keep the column's card order.
 #[component]
@@ -384,6 +396,14 @@ fn LaneGrid(view: BoardView, show_archived: bool, selected: Signal<Option<String
     let style = format!("--n: {}", cols.len());
     // Viewer state only: the ids of the collapsed lanes ("" is the "No lane" row).
     let mut collapsed = use_signal(Vec::<String>::new);
+    // Likewise the expanded cells, keyed "<lane or empty>|<column id>" so a refresh keeps them.
+    let mut expanded = use_signal(Vec::<String>::new);
+    let col_ids: Vec<String> = view
+        .columns
+        .iter()
+        .map(|c| c.id.clone())
+        .chain(std::iter::once("~unsorted".to_string()))
+        .collect();
     rsx! {
         div { class: "columns laned",
             div { class: "lane-grid", style,
@@ -432,6 +452,12 @@ fn LaneGrid(view: BoardView, show_archived: bool, selected: Signal<Option<String
                                         .filter(|c| in_row(c, lane))
                                         .collect();
                                     let class = lane_cell_class(*muted, tone, closed);
+                                    let cell_key = format!(
+                                        "{key}|{}",
+                                        col_ids.get(n).map_or("~unsorted", String::as_str)
+                                    );
+                                    let open = expanded.read().contains(&cell_key);
+                                    let (shown, hidden) = cell_preview(here.len(), open);
                                     rsx! {
                                         div { class: "{class}",
                                             if closed {
@@ -440,8 +466,28 @@ fn LaneGrid(view: BoardView, show_archived: bool, selected: Signal<Option<String
                                                 }
                                             } else {
                                                 ul { class: "cards",
-                                                    for card in here {
+                                                    for card in here.iter().take(shown) {
                                                         li { key: "{n}-{card.id}", {card_button(card, selected)} }
+                                                    }
+                                                }
+                                                if here.len() > CELL_PREVIEW {
+                                                    button {
+                                                        class: "cell-more",
+                                                        "aria-expanded": "{open}",
+                                                        onclick: move |_| {
+                                                            let mut list = expanded.write();
+                                                            if let Some(at) = list.iter().position(|k| *k == cell_key) {
+                                                                list.remove(at);
+                                                            } else {
+                                                                list.push(cell_key.clone());
+                                                            }
+                                                        },
+                                                        {icon(if open { "chevron-up" } else { "chevron-down" }, 14)}
+                                                        if open {
+                                                            "Show less"
+                                                        } else {
+                                                            "Show {hidden} more"
+                                                        }
                                                     }
                                                 }
                                             }
@@ -605,6 +651,9 @@ fn icon_with(name: &'static str, size: u32, class: &'static str) -> Element {
         "chevron-down" => rsx! {
             path { d: "m6 9 6 6 6-6" }
         },
+        "chevron-up" => rsx! {
+            path { d: "m18 15-6-6-6 6" }
+        },
         "chevron-right" => rsx! {
             path { d: "m9 18 6-6-6-6" }
         },
@@ -684,5 +733,18 @@ mod lane_cell_class_tests {
             lane_cell_class(true, "lane-c-red", false),
             "lane-cell muted"
         );
+    }
+}
+
+#[cfg(test)]
+mod cell_preview_tests {
+    use super::cell_preview;
+
+    #[test]
+    fn shows_three_cards_and_counts_the_rest() {
+        assert_eq!(cell_preview(0, false), (0, 0));
+        assert_eq!(cell_preview(3, false), (3, 0));
+        assert_eq!(cell_preview(11, false), (3, 8));
+        assert_eq!(cell_preview(11, true), (11, 0));
     }
 }

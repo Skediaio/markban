@@ -6,6 +6,10 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Added
+
+- Viewer: a lane cell shows at most 3 cards; "Show N more" opens that cell, "Show less" folds it again.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added
