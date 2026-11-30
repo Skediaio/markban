@@ -16,6 +16,7 @@ use markban_core::search::SearchResults;
 use markban_core::view::{BoardView, CardSummary};
 
 const STYLE: Asset = asset!("/assets/main.css");
+const THEME: Asset = asset!("/assets/theme.js");
 const DRAG_SCROLL: Asset = asset!("/assets/drag-scroll.js");
 
 #[cfg(not(feature = "server"))]
@@ -86,6 +87,7 @@ fn App() -> Element {
 
     rsx! {
         document::Stylesheet { href: STYLE }
+        document::Script { src: THEME }
         document::Script { src: DRAG_SCROLL, defer: true }
         document::Title { "Markban" }
         main { class: "app",
@@ -94,10 +96,20 @@ fn App() -> Element {
                     span { class: "brand-mark", {icon("kanban", 16)} }
                     span { class: "brand-name", "markban" }
                 }
-                if let Some(Ok(true)) = *login.read() {
-                    a { class: "logout", href: "/logout",
-                        {icon("log-out", 14)}
-                        "Log out"
+                div { class: "topbar-actions",
+                    button {
+                        class: "theme-toggle",
+                        r#type: "button",
+                        "aria-label": "Theme: system",
+                        {icon_with("monitor", 14, "icon icon-monitor")}
+                        {icon_with("sun", 14, "icon icon-sun")}
+                        {icon_with("moon", 14, "icon icon-moon")}
+                    }
+                    if let Some(Ok(true)) = *login.read() {
+                        a { class: "logout", href: "/logout",
+                            {icon("log-out", 14)}
+                            "Log out"
+                        }
                     }
                 }
             }
@@ -551,6 +563,11 @@ fn archived_badge() -> Element {
 
 /// An inline Lucide icon; an unknown name renders nothing.
 fn icon(name: &'static str, size: u32) -> Element {
+    icon_with(name, size, "icon")
+}
+
+/// [`icon`] with its own CSS class.
+fn icon_with(name: &'static str, size: u32, class: &'static str) -> Element {
     let shapes = match name {
         "kanban" => rsx! {
             path { d: "M6 5v11" }
@@ -591,6 +608,25 @@ fn icon(name: &'static str, size: u32) -> Element {
         "chevron-right" => rsx! {
             path { d: "m9 18 6-6-6-6" }
         },
+        "monitor" => rsx! {
+            rect { width: "20", height: "14", x: "2", y: "3", rx: "2" }
+            path { d: "M8 21h8" }
+            path { d: "M12 17v4" }
+        },
+        "sun" => rsx! {
+            circle { cx: "12", cy: "12", r: "4" }
+            path { d: "M12 2v2" }
+            path { d: "M12 20v2" }
+            path { d: "m4.93 4.93 1.41 1.41" }
+            path { d: "m17.66 17.66 1.41 1.41" }
+            path { d: "M2 12h2" }
+            path { d: "M20 12h2" }
+            path { d: "m6.34 17.66-1.41 1.41" }
+            path { d: "m19.07 4.93-1.41 1.41" }
+        },
+        "moon" => rsx! {
+            path { d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" }
+        },
         "rows-3" => rsx! {
             rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }
             path { d: "M21 9H3" }
@@ -600,7 +636,7 @@ fn icon(name: &'static str, size: u32) -> Element {
     };
     rsx! {
         svg {
-            class: "icon",
+            class,
             width: "{size}",
             height: "{size}",
             view_box: "0 0 24 24",

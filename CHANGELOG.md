@@ -6,6 +6,11 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Added
+
+- Viewer: a light/dark/system switch in the top bar, remembered per browser (`localStorage`, never written
+  to the board).
+
 ## [0.5.3] - 2026-11-30
 
 ### Fixed
