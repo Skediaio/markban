@@ -6,6 +6,8 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+## [0.8.0] - 2026-11-30
+
 ### Added
 
 - Card keys `labels` (comma-separated short labels, `labels: TP, Billing`) and `for` (a lane id: the lane a card
@@ -150,6 +152,7 @@ First release.
 - Packages: `@markban/core` (WASM), `remark-markban`, `@markban/svelte` with a Vite plugin.
 - Release binaries for Linux, macOS and Windows and a one-line install for the CLI and the agent skill.
 
+[0.8.0]: https://github.com/Skediaio/markban/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/Skediaio/markban/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/Skediaio/markban/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/Skediaio/markban/compare/v0.7.2...v0.7.3
