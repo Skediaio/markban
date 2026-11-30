@@ -47,3 +47,29 @@ Iteration 1: agents run a board through `markban`, people watch it in a read-onl
 ## Out of scope for iteration 1
 
 A database, MCP, labels and other reserved card keys.
+
+## Ideas to consider (not decided)
+
+Optional. Each one needs a decision in `docs/decisions.md` and, for anything touching the format, a proposal in
+`spec/SPEC.md` first.
+
+- **Human gates.** A card or column that an agent may not pass without a person's confirmation. The agent stops
+  and asks the person a question instead of moving the card itself. Open points: is a gate a column property
+  (like "Human gate" on Spec ready and Ready for dev in a board mock-up) or a card property, who may approve,
+  and how an approval is recorded (a command with the approver's name, or only a log entry).
+- **Human attention required.** A way to see at a glance which cards wait for a person to read, discuss or decide,
+  instead of burying those questions in an agent's chat. Possible shapes: a horizontal "Needs a human" lane across
+  the top of the board, a label on the card, or both. The motivating case is an epic where an agent stopped with
+  open questions for the product manager and one of them sat only in the chat. Open points: who clears the flag (the agent when it asks, the person when
+  answered), whether a card can wait for several people, and whether it is the same mechanism as human gates
+  above.
+- **Visual labels for the viewer.** Coloured tags on cards (for example Billing, Design system, Website)
+  and small status badges (blocked, P0 to P3, agent or person assigned), to see the board at a glance. Front end
+  only at first: labels are read from the frontmatter and do not change the format if they reuse existing keys.
+  Ties in with format v0.2 (labels, assignee) in the milestone table.
+- **Vertical categories (swimlanes).** Horizontal lanes that cut across the columns, for example an Expedite lane
+  for urgent bugs (at most two cards, a person decides what enters), and lanes per theme or sprint (Billing,
+  Onboarding, Design and website). Open points: a lane is a card key (`lane:`) or a separate board
+  section; whether WIP limits apply per lane and per column; and whether a sprint is a lane or a label.
+- **WIP limits.** Already mentioned as out of scope in `spec/SPEC.md`; the mock-up shows them per column
+  (for example "WIP 3/4"). Decide together with swimlanes, since both change how the board is validated.
