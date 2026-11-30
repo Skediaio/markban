@@ -270,9 +270,12 @@ p.error { margin-top: 0; }
   font-family: ui-monospace, monospace;
   font-size: 12px;
   font-weight: 400;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .overlay {
+  z-index: 100; /* above the sticky lane headers and labels */
   position: fixed;
   inset: 0;
   background: var(--scrim);
@@ -495,4 +498,24 @@ p.error { margin-top: 0; }
   .column { flex-basis: 85vw; }
   .overlay { padding: 0; }
   .modal { border-radius: 0; min-height: 100%; max-width: none; padding: 20px; }
+}
+
+/* Pills never break inside; a line of pills wraps between them instead. */
+.meta-column, .meta-lane, .hit-column, .hit-lane, .badge-archived, .count { white-space: nowrap; flex-shrink: 0; }
+.hit-meta { flex-wrap: wrap; }
+
+/* Phones: no label column. Each lane's label is a slim full-width heading above its row (it stays
+   put while the row scrolls sideways), and a column takes most of the screen with the next peeking. */
+@media (max-width: 600px) {
+  .lane-grid { grid-template-columns: repeat(var(--n), min(80vw, 300px)); column-gap: 12px; }
+  .lane-corner { display: none; }
+  .lane-label {
+    grid-column: 1 / -1;
+    width: calc(100vw - 24px);
+    align-self: start;
+    box-shadow: none;
+    padding: 6px 0 2px 10px;
+  }
+  .lane-head { position: static; flex-direction: row; align-items: baseline; gap: 8px; }
+  .lane-label .lane-count { padding-left: 0; }
 }

@@ -6,6 +6,12 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Fixed
+
+- Viewer: the card dialog opens above the sticky lane headers and labels; long card ids wrap; pills in the
+  card dialog and search hits never break inside; on phones a laned board shows each lane's label as a slim
+  heading above its row and columns at most of the screen width.
+
 ## [0.7.1] - 2026-11-30
 
 ### Fixed
