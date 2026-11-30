@@ -6,6 +6,11 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Fixed
+
+- Viewer: lane labels cover their whole row, so cards no longer show through them while scrolling sideways;
+  cells keep their natural height and an empty cell drops its tint, so sparse lanes stay light.
+
 ## [0.5.1] - 2026-11-30
 
 ### Fixed

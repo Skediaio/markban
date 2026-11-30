@@ -437,6 +437,12 @@ p.error { margin-top: 0; }
   cursor: pointer;
   padding: 12px 8px 12px 0;
   background: var(--bg);
+  /* Fill the whole row and the gap after it, so cells never show through while scrolling sideways. */
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  box-shadow: 16px 0 0 var(--bg);
 }
 .lane-label:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .lane-title { display: flex; align-items: center; gap: 4px; }
@@ -453,10 +459,11 @@ p.error { margin-top: 0; }
   background: var(--lane-bg);
   border: 1px solid color-mix(in srgb, var(--lane) 25%, transparent);
 }
+/* An empty cell keeps its lane's outline but drops the tint, so sparse rows stay light. */
+.lane-cell[class*="lane-c-"]:not(:has(li)) { background: transparent; }
 .meta-lane[class*="lane-c-"], .hit-lane[class*="lane-c-"] { background: var(--lane-bg); color: var(--lane); }
 .lane-cell {
   min-width: 0;
-  align-self: stretch;
   min-height: 48px;
   background: var(--column);
   border-radius: 14px;
