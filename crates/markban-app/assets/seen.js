@@ -1,6 +1,6 @@
 // "Changed since you last looked": per-browser state in localStorage, never written to the board.
-// Every card button carries data-id and data-rev (a fingerprint of its file). A card whose rev
-// differs from the one stored gets the class `changed`; it counts as seen only once its dialog
+// The page root carries data-revs, a fingerprint of every active card's file, and each rendered
+// card button its own data-rev. A card whose rev differs from the one stored gets the class `changed`; it counts as seen only once its dialog
 // is opened. Without storage the page works, the state then lives until the tab closes.
 (() => {
   const KEY = "markban-seen:" + location.pathname;
@@ -27,16 +27,24 @@
     }
   };
 
+  // The revs of every active card come from `data-revs` on the page root, whether or not the
+  // card is rendered (cells show a preview, collapsed lanes show none). The DOM only gets the dots.
+  const readKnown = () => {
+    const holder = document.querySelector("[data-revs]");
+    if (!holder) return null;
+    try {
+      const value = JSON.parse(holder.getAttribute("data-revs"));
+      return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    } catch (_) {
+      return null;
+    }
+  };
+
   const scan = () => {
     queued = false;
-    const board = document.querySelector(".columns");
-    if (board) {
-      known = {};
-      board.querySelectorAll(".card[data-id][data-rev]").forEach((el) => {
-        known[el.dataset.id] = el.dataset.rev;
-      });
-    }
-    if (!known) return;
+    const current = readKnown();
+    if (!current) return;
+    known = current;
     if (seen === null) {
       seen = load();
       if (seen === null) {
@@ -53,21 +61,18 @@
       seen[open] = known[open];
       dirty = true;
     }
-    // Forget cards that left the board (only while the board is on screen).
-    if (board) {
-      for (const id of Object.keys(seen)) {
-        if (!(id in known)) {
-          delete seen[id];
-          dirty = true;
-        }
+    // Forget cards that left the board.
+    for (const id of Object.keys(seen)) {
+      if (!(id in known)) {
+        delete seen[id];
+        dirty = true;
       }
     }
     if (dirty) save();
 
-    let changed = 0;
+    const changed = Object.keys(known).filter((id) => seen[id] !== known[id]).length;
     document.querySelectorAll(".card[data-id][data-rev]").forEach((el) => {
       const is = seen[el.dataset.id] !== el.dataset.rev;
-      if (is) changed += 1;
       if (el.classList.contains("changed") !== is) el.classList.toggle("changed", is);
     });
     if (changed === 0) root.classList.remove("seen-only");
@@ -103,7 +108,7 @@
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["data-rev", "data-card", "class"],
+    attributeFilter: ["data-rev", "data-revs", "data-card", "class"],
   });
   queue();
 })();

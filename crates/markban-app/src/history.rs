@@ -6,6 +6,8 @@
 
 use crate::api::{HistoryChange, HistoryCommit, HistoryWhat};
 use markban_core::board::{BoardFile, CardFile};
+use markban_core::label::parse_labels;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -164,18 +166,48 @@ fn card_id(path: &str) -> Option<&str> {
     (!id.is_empty() && !id.contains('/')).then_some(id)
 }
 
-fn card_change(
-    id: &str,
-    file: &FileDiff,
-    old_names: &Names,
-    new_names: &Names,
-    current: &Names,
-) -> HistoryChange {
+/// Where the column and lane names of a commit come from: the `board.md` of its patch when it
+/// changed, else the `board.md` at that commit (looked up once, only when a name is needed).
+struct Lookup<'a> {
+    diff: Option<(Names, Names)>,
+    at: OnceCell<Names>,
+    sha: &'a str,
+    names_at: &'a dyn Fn(&str) -> Option<Names>,
+    current: &'a Names,
+}
+
+impl Lookup<'_> {
+    fn at(&self) -> &Names {
+        self.at
+            .get_or_init(|| (self.names_at)(self.sha).unwrap_or_default())
+    }
+
+    fn before(&self) -> &Names {
+        self.diff.as_ref().map_or_else(|| self.at(), |(old, _)| old)
+    }
+
+    fn after(&self) -> &Names {
+        self.diff.as_ref().map_or_else(|| self.at(), |(_, new)| new)
+    }
+
+    fn column(&self, names: &Names, id: Option<String>) -> String {
+        id.map_or_else(
+            || "none".to_string(),
+            |id| name_of(&names.columns, &self.current.columns, &id),
+        )
+    }
+
+    fn lane(&self, names: &Names, id: Option<String>) -> Option<String> {
+        id.map(|id| name_of(&names.lanes, &self.current.lanes, &id))
+    }
+}
+
+fn card_change(id: &str, file: &FileDiff, names: &Lookup<'_>) -> HistoryChange {
     let old = (!file.added).then(|| card_from(id, &file.old)).flatten();
     let new = (!file.removed).then(|| card_from(id, &file.new)).flatten();
     let title = field(new.as_ref(), "title")
         .or_else(|| field(old.as_ref(), "title"))
-        .or_else(|| current.titles.get(id).cloned())
+        .or_else(|| names.current.titles.get(id).cloned())
         .unwrap_or_else(|| id.to_string());
     let mut what = Vec::new();
     if file.added {
@@ -192,26 +224,33 @@ fn card_change(
         }
         let (from, to) = (field(old.as_ref(), "column"), field(new.as_ref(), "column"));
         if from != to {
-            let name = |names: &Names, id: &Option<String>| {
-                id.as_deref().map_or_else(
-                    || "none".to_string(),
-                    |id| name_of(&names.columns, &current.columns, id),
-                )
-            };
             what.push(HistoryWhat::Moved {
-                from: name(old_names, &from),
-                to: name(new_names, &to),
+                from: names.column(names.before(), from),
+                to: names.column(names.after(), to),
             });
         }
         let (from, to) = (field(old.as_ref(), "lane"), field(new.as_ref(), "lane"));
         if from != to {
-            let name = |names: &Names, id: Option<String>| {
-                id.map(|id| name_of(&names.lanes, &current.lanes, &id))
-            };
             what.push(HistoryWhat::Lane {
-                from: name(old_names, from),
-                to: name(new_names, to),
+                from: names.lane(names.before(), from),
+                to: names.lane(names.after(), to),
             });
+        }
+        let (from, to) = (field(old.as_ref(), "for"), field(new.as_ref(), "for"));
+        if from != to {
+            what.push(HistoryWhat::For {
+                from: names.lane(names.before(), from),
+                to: names.lane(names.after(), to),
+            });
+        }
+        let labels = |card: Option<&CardFile>| {
+            field(card, "labels").map_or_else(Vec::new, |v| parse_labels(&v))
+        };
+        let (from, to) = (labels(old.as_ref()), labels(new.as_ref()));
+        let added: Vec<String> = to.iter().filter(|l| !from.contains(l)).cloned().collect();
+        let removed: Vec<String> = from.iter().filter(|l| !to.contains(l)).cloned().collect();
+        if !added.is_empty() || !removed.is_empty() {
+            what.push(HistoryWhat::Labels { added, removed });
         }
         if what.is_empty() {
             what.push(HistoryWhat::Edited);
@@ -250,7 +289,12 @@ fn day_label(date: &str) -> Option<String> {
     Some(format!("{weekday} {day} {month_name} {year}"))
 }
 
-fn parse_commit(record: &str, shallow: bool, current: &Names) -> Option<HistoryCommit> {
+fn parse_commit(
+    record: &str,
+    shallow: bool,
+    current: &Names,
+    names_at: &dyn Fn(&str) -> Option<Names>,
+) -> Option<HistoryCommit> {
     let (head, diff) = record.split_once('\n').unwrap_or((record, ""));
     let mut fields = head.split(FIELD);
     let sha = fields.next()?.trim();
@@ -268,18 +312,23 @@ fn parse_commit(record: &str, shallow: bool, current: &Names) -> Option<HistoryC
 
     let files = parse_diff(diff);
     let board = files.iter().find(|f| f.path == "board.md");
-    let (old_names, new_names) = match board {
-        Some(f) => (
-            Names::from_board_md(&f.old.join("\n")),
-            Names::from_board_md(&f.new.join("\n")),
-        ),
-        None => (Names::default(), Names::default()),
+    let names = Lookup {
+        diff: board.map(|f| {
+            (
+                Names::from_board_md(&f.old.join("\n")),
+                Names::from_board_md(&f.new.join("\n")),
+            )
+        }),
+        at: OnceCell::new(),
+        sha,
+        names_at,
+        current,
     };
     let mut changes: Vec<HistoryChange> = files
         .iter()
         .filter_map(|f| {
             let id = card_id(&f.path)?;
-            Some(card_change(id, f, &old_names, &new_names, current))
+            Some(card_change(id, f, &names))
         })
         .collect();
     if board.is_some() {
@@ -304,13 +353,19 @@ fn parse_commit(record: &str, shallow: bool, current: &Names) -> Option<HistoryC
 
 /// Parses the output of [`LOG_ARGS`]: one record per commit, newest first as git prints them.
 /// Commits that changed no card and not `board.md` are dropped, so is the oldest commit of a
-/// `shallow` clone.
+/// `shallow` clone. `names_at(sha)` gives the names of the `board.md` at a commit; it is asked
+/// only for a commit whose patch does not carry `board.md` and that moved a card or its lane.
 #[must_use]
-pub fn parse_log(output: &str, shallow: bool, current: &Names) -> Vec<HistoryCommit> {
+pub fn parse_log(
+    output: &str,
+    shallow: bool,
+    current: &Names,
+    names_at: &dyn Fn(&str) -> Option<Names>,
+) -> Vec<HistoryCommit> {
     output
         .split(RECORD)
         .filter(|r| !r.trim().is_empty())
-        .filter_map(|r| parse_commit(r, shallow, current))
+        .filter_map(|r| parse_commit(r, shallow, current, names_at))
         .collect()
 }
 
@@ -402,9 +457,13 @@ pub fn history(dir: &Path) -> Arc<Vec<HistoryCommit>> {
     }
     let shallow = run_git(dir, &["rev-parse", "--is-shallow-repository"])
         .is_some_and(|out| out.trim() == "true");
+    let names_at = |sha: &str| {
+        let text = run_git(dir, &["show", &format!("{sha}:./board.md")])?;
+        Some(Names::from_board_md(&text))
+    };
     let commits = Arc::new(
         run_git(dir, &LOG_ARGS)
-            .map(|out| parse_log(&out, shallow, &Names::of_board(dir)))
+            .map(|out| parse_log(&out, shallow, &Names::of_board(dir), &names_at))
             .unwrap_or_default(),
     );
     *CACHE.lock().unwrap_or_else(PoisonError::into_inner) = Some(Cached {
@@ -503,6 +562,7 @@ mod tests {
             ),
             false,
             &current(),
+            &|_| None,
         );
         assert_eq!(out.len(), 1);
         let c = &out[0];
@@ -569,6 +629,7 @@ mod tests {
             &record("a1", "2026-11-29 09:00:00 +0000", "Many", "p", &diff),
             false,
             &current(),
+            &|_| None,
         );
         let whats: Vec<_> = out[0]
             .changes
@@ -640,6 +701,7 @@ mod tests {
             ),
             false,
             &current(),
+            &|_| None,
         );
         let changes = &out[0].changes;
         assert_eq!(
@@ -654,6 +716,46 @@ mod tests {
     }
 
     #[test]
+    fn labels_and_for_changes_are_named_and_names_come_from_the_commit() {
+        let diff = patch(
+            "cards/a.md",
+            "",
+            &[
+                " ---",
+                " title: Alpha",
+                "-for: ux",
+                "+for: dev",
+                "-labels: TP, old",
+                "+labels: TP, Billing",
+                " ---",
+            ],
+        );
+        let at_commit = |sha: &str| {
+            assert_eq!(sha, "b3");
+            Some(Names::from_board_md(BOARD_OLD))
+        };
+        let out = parse_log(
+            &record("b3", "2026-11-27 10:00:00 +0100", "Tag", "p", &diff),
+            false,
+            &Names::default(),
+            &at_commit,
+        );
+        assert_eq!(
+            out[0].changes[0].what,
+            [
+                HistoryWhat::For {
+                    from: Some("UX".into()),
+                    to: Some("Design".into())
+                },
+                HistoryWhat::Labels {
+                    added: vec!["Billing".into()],
+                    removed: vec!["old".into()]
+                }
+            ]
+        );
+    }
+
+    #[test]
     fn shallow_root_and_unrelated_commits_are_dropped_and_odd_input_is_fine() {
         let diff = patch(
             "cards/a.md",
@@ -661,8 +763,8 @@ mod tests {
             &["+---", "+title: A", "+---"],
         );
         let root = record("c3", "2026-11-27 10:00:00 +0100", "root", "", &diff);
-        assert_eq!(parse_log(&root, true, &current()).len(), 0);
-        assert_eq!(parse_log(&root, false, &current()).len(), 1);
+        assert_eq!(parse_log(&root, true, &current(), &|_| None).len(), 0);
+        assert_eq!(parse_log(&root, false, &current(), &|_| None).len(), 1);
         let other = record(
             "c4",
             "2026-11-27 10:00:00 +0100",
@@ -670,7 +772,7 @@ mod tests {
             "p",
             &patch("notes.txt", "", &["+x"]),
         );
-        assert!(parse_log(&other, false, &current()).is_empty());
+        assert!(parse_log(&other, false, &current(), &|_| None).is_empty());
         for junk in [
             "",
             "\u{1e}",
@@ -679,7 +781,7 @@ mod tests {
             "diff --git a/",
             "\u{1e}a\u{1f}2026-99-99 x\u{1f}n\u{1f}p\u{1f}s\ndiff --git a/cards/x.md b/cards/x.md\n@@\n+\u{1f}",
         ] {
-            let _ = parse_log(junk, false, &current());
+            let _ = parse_log(junk, false, &current(), &|_| None);
         }
         assert_eq!(
             same_path("cards/a.md b/cards/a.md").as_deref(),

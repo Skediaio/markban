@@ -594,22 +594,22 @@ p.error { margin-top: 0; }
 .seen-filter:hover, .seen-all:hover, .seen-filter:focus-visible, .seen-all:focus-visible { border-color: var(--accent); outline: none; }
 .seen-only .columns li:has(> .card:not(.changed)) { display: none; }
 
-/* History panel and a card's own history. */
+/* History panel and a card's own history: every entry has the same layout, a muted line with the
+   time (and author), the subject, then card rows (title and small muted pills on one wrapping line). */
 .history-panel h2 { margin: 0 48px 12px 0; }
-.history-day { margin: 20px 0 8px; font-size: 13px; font-weight: 650; color: var(--muted); text-transform: none; }
-.history-commit { padding: 8px 0; border-top: 1px solid var(--divider); }
-.history-head { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0 0 4px; font-size: 14px; }
-.history-time { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); }
-.history-author { font-weight: 600; }
-.history-subject { min-width: 0; overflow-wrap: anywhere; }
+.history-day { margin: 20px 0 8px; font-size: 13px; font-weight: 650; color: var(--muted); }
+.history-commit { padding: 10px 0; border-top: 1px solid var(--divider); }
+.history-meta { display: flex; flex-wrap: wrap; gap: 0 10px; margin: 0; font-size: 12px; color: var(--muted); }
+.history-subject { margin: 2px 0 6px; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 .history-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .history-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 10px;
+  align-items: center;
+  gap: 2px 8px;
   width: 100%;
-  padding: 4px 8px;
+  padding: 3px 8px;
+  margin-left: -8px;
   border: none;
   border-radius: 8px;
   background: none;
@@ -620,11 +620,42 @@ p.error { margin-top: 0; }
 }
 button.history-row { cursor: pointer; }
 button.history-row:hover, button.history-row:focus-visible { background: var(--column); outline: none; }
-.history-card { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; }
-.history-title { font-weight: 500; overflow-wrap: anywhere; }
-.history-whats { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; color: var(--muted); }
-.history-what { display: inline-flex; align-items: center; gap: 4px; }
+.history-title { min-width: 0; overflow-wrap: anywhere; }
+.history-what { display: contents; }
+.history-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--column);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.history-more {
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
 .card-history { margin-top: 24px; }
 .card-history h3 { margin: 0 0 8px; font-size: 14px; }
-.card-history ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
-.card-history li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.card-history ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.card-history .history-subject { margin-bottom: 4px; }
+.history-pills { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; }
+
+/* Lane cells render every card: the ones past the preview, and a collapsed lane's, stay hidden
+   unless the "changed" filter is on and they are changed. */
+.lane-cell li.beyond, .lane-cell.closed .cards { display: none; }
+.lane-cell.closed[class*="lane-c-"] { background: transparent; }
+.seen-only .lane-cell li.beyond:has(> .card.changed) { display: block; }
+.seen-only .lane-cell.closed:has(.card.changed) { display: block; }
+.seen-only .lane-cell.closed:has(.card.changed) .cards { display: grid; }
+.seen-only .lane-cell.closed .count, .seen-only .cell-more { display: none; }

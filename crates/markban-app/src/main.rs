@@ -13,8 +13,8 @@ mod history;
 mod server;
 
 use api::{
-    HistoryChange, HistoryWhat, Revs, auth_enabled, get_card, get_card_history, get_history,
-    history_available, search, wait_for_change,
+    HistoryChange, HistoryCommit, HistoryWhat, Revs, auth_enabled, get_card, get_card_history,
+    get_history, history_available, search, wait_for_change,
 };
 use dioxus::prelude::*;
 use markban_core::search::SearchResults;
@@ -24,6 +24,7 @@ const STYLE: Asset = asset!("/assets/main.css");
 const THEME: Asset = asset!("/assets/theme.js");
 const DRAG_SCROLL: Asset = asset!("/assets/drag-scroll.js");
 const SEEN: Asset = asset!("/assets/seen.js");
+const OVERLAY: Asset = asset!("/assets/overlay.js");
 
 #[cfg(not(feature = "server"))]
 fn main() {
@@ -103,8 +104,12 @@ fn App() -> Element {
         document::Script { src: THEME }
         document::Script { src: DRAG_SCROLL, defer: true }
         document::Script { src: SEEN, defer: true }
+        document::Script { src: OVERLAY, defer: true }
         document::Title { "Markban" }
-        main { class: "app",
+        main {
+            class: "app",
+            // Every active card's fingerprint, rendered or not (read by assets/seen.js).
+            "data-revs": board().is_some().then(|| revs_json(&revs.read())),
             div { class: "topbar",
                 div { class: "brand",
                     span { class: "brand-mark", {icon("kanban", 16)} }
@@ -151,6 +156,30 @@ fn App() -> Element {
             CardModal { id, rev: rev(), selected }
         }
     }
+}
+
+/// `{"id":"rev",...}` for the `data-revs` attribute; the DOM layer escapes the attribute value.
+fn revs_json(revs: &Revs) -> String {
+    let quote = |text: &str| {
+        let mut out = String::from("\"");
+        for c in text.chars() {
+            match c {
+                '"' | '\\' => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                c if c.is_control() => out.push(' '),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    };
+    let items: Vec<String> = revs
+        .iter()
+        .map(|(id, rev)| format!("{}:{}", quote(id), quote(rev)))
+        .collect();
+    format!("{{{}}}", items.join(","))
 }
 
 #[component]
@@ -419,27 +448,44 @@ fn chips(labels: Vec<(String, String)>, for_lane: Option<(String, String)>) -> E
     }
 }
 
+/// One small muted pill of a history entry.
+fn pill(text: String) -> Element {
+    rsx! { span { class: "history-pill", "{text}" } }
+}
+
+/// A pill "<label> <from> [arrow] <to>".
+fn pill_move(label: &str, from: String, to: String) -> Element {
+    rsx! {
+        span { class: "history-pill",
+            "{label} {from}"
+            {icon("arrow-right", 12)}
+            "{to}"
+        }
+    }
+}
+
 fn what_view(what: &HistoryWhat) -> Element {
     let name = |n: &Option<String>| n.clone().unwrap_or_else(|| "none".to_string());
     match what {
-        HistoryWhat::Added => rsx! { span { class: "history-what", "added" } },
-        HistoryWhat::Removed => rsx! { span { class: "history-what", "removed" } },
-        HistoryWhat::Archived => rsx! { span { class: "history-what", "archived" } },
-        HistoryWhat::Unarchived => rsx! { span { class: "history-what", "unarchived" } },
-        HistoryWhat::Edited => rsx! { span { class: "history-what", "edited" } },
-        HistoryWhat::BoardSettings => rsx! { span { class: "history-what", "board settings" } },
-        HistoryWhat::Moved { from, to } => rsx! {
-            span { class: "history-what",
-                "moved {from}"
-                {icon("arrow-right", 12)}
-                "{to}"
-            }
+        HistoryWhat::Added => pill("added".into()),
+        HistoryWhat::Removed => pill("removed".into()),
+        HistoryWhat::Archived => pill("archived".into()),
+        HistoryWhat::Unarchived => pill("unarchived".into()),
+        HistoryWhat::Edited => pill("edited".into()),
+        HistoryWhat::BoardSettings => pill("board settings".into()),
+        HistoryWhat::Moved { from, to } => pill_move("moved", from.clone(), to.clone()),
+        HistoryWhat::Lane { from, to } => pill_move("lane", name(from), name(to)),
+        HistoryWhat::For { from, to } => match (from, to) {
+            (None, Some(to)) => pill(format!("for {to}")),
+            (Some(_), None) => pill("for cleared".into()),
+            (from, to) => pill_move("for", name(from), name(to)),
         },
-        HistoryWhat::Lane { from, to } => rsx! {
-            span { class: "history-what",
-                "lane {name(from)}"
-                {icon("arrow-right", 12)}
-                "{name(to)}"
+        HistoryWhat::Labels { added, removed } => rsx! {
+            if !added.is_empty() {
+                {pill(format!("labels added {}", added.join(", ")))}
+            }
+            if !removed.is_empty() {
+                {pill(format!("labels removed {}", removed.join(", ")))}
             }
         },
     }
@@ -447,10 +493,8 @@ fn what_view(what: &HistoryWhat) -> Element {
 
 fn whats_view(change: &HistoryChange) -> Element {
     rsx! {
-        span { class: "history-whats",
-            for (n , what) in change.what.iter().enumerate() {
-                span { key: "{n}", {what_view(what)} }
-            }
+        for (n , what) in change.what.iter().enumerate() {
+            span { key: "{n}", class: "history-what", {what_view(what)} }
         }
     }
 }
@@ -509,18 +553,7 @@ fn HistoryPanel(show: Signal<bool>, selected: Signal<Option<String>>) -> Element
                                 if n == 0 || commits.get(n - 1).is_none_or(|p| p.day != commit.day) {
                                     h3 { class: "history-day", "{commit.day}" }
                                 }
-                                div { class: "history-commit",
-                                    p { class: "history-head",
-                                        span { class: "history-time", "{commit.time}" }
-                                        span { class: "history-author", "{commit.author}" }
-                                        span { class: "history-subject", "{commit.subject}" }
-                                    }
-                                    ul { class: "history-changes",
-                                        for (m , change) in commit.changes.iter().enumerate() {
-                                            li { key: "{m}", {history_row(change, show, selected)} }
-                                        }
-                                    }
-                                }
+                                HistoryCommitView { commit: commit.clone(), show, selected }
                             }
                         }
                     },
@@ -532,7 +565,55 @@ fn HistoryPanel(show: Signal<bool>, selected: Signal<Option<String>>) -> Element
     }
 }
 
-/// One changed card of a commit: a button that opens the card while it still exists.
+/// Card rows a commit shows before "+N more".
+const HISTORY_ROWS: usize = 5;
+
+/// One commit: time and author, the subject, then its card rows (the first few, the rest behind
+/// a toggle).
+#[component]
+fn HistoryCommitView(
+    commit: HistoryCommit,
+    show: Signal<bool>,
+    selected: Signal<Option<String>>,
+) -> Element {
+    let mut all = use_signal(|| false);
+    let total = commit.changes.len();
+    let shown = if all() {
+        total
+    } else {
+        total.min(HISTORY_ROWS)
+    };
+    rsx! {
+        div { class: "history-commit",
+            p { class: "history-meta",
+                span { "{commit.time}" }
+                span { "{commit.author}" }
+            }
+            p { class: "history-subject", "{commit.subject}" }
+            ul { class: "history-changes",
+                for (m , change) in commit.changes.iter().take(shown).enumerate() {
+                    li { key: "{m}", {history_row(change, show, selected)} }
+                }
+            }
+            if total > HISTORY_ROWS {
+                button {
+                    class: "history-more",
+                    r#type: "button",
+                    "aria-expanded": "{all()}",
+                    onclick: move |_| all.set(!all()),
+                    if all() {
+                        "Show fewer"
+                    } else {
+                        "+{total - HISTORY_ROWS} more"
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One changed card of a commit: its title and what happened on one line; a button that opens
+/// the card while it still exists.
 fn history_row(
     change: &HistoryChange,
     mut show: Signal<bool>,
@@ -548,23 +629,13 @@ fn history_row(
                     show.set(false);
                     selected.set(Some(id.clone()));
                 },
-                span { class: "history-card",
-                    span { class: "history-title", "{change.title}" }
-                    if let Some(code) = &change.id {
-                        span { class: "card-id", "{code}" }
-                    }
-                }
+                span { class: "history-title", "{change.title}" }
                 {whats_view(change)}
             }
         },
         None => rsx! {
             span { class: "history-row static",
-                span { class: "history-card",
-                    span { class: "history-title", "{change.title}" }
-                    if let Some(code) = &change.id {
-                        span { class: "card-id", "{code}" }
-                    }
-                }
+                span { class: "history-title", "{change.title}" }
                 {whats_view(change)}
             }
         },
@@ -691,16 +762,23 @@ fn LaneGrid(view: BoardView, show_archived: bool, selected: Signal<Option<String
                                     let (shown, hidden) = cell_preview(here.len(), open);
                                     rsx! {
                                         div { class: "{class}",
+                                            // Every card is rendered (the ones beyond the preview, and
+                                            // those of a closed lane, are hidden by CSS) so the
+                                            // "changed" filter can show them.
+                                            ul { class: "cards",
+                                                for (i , card) in here.iter().enumerate() {
+                                                    li {
+                                                        key: "{n}-{card.id}",
+                                                        class: if i >= shown && !closed { "beyond" } else { "" },
+                                                        {card_button(card, selected)}
+                                                    }
+                                                }
+                                            }
                                             if closed {
                                                 if !here.is_empty() {
                                                     span { class: "count", "{here.len()}" }
                                                 }
                                             } else {
-                                                ul { class: "cards",
-                                                    for card in here.iter().take(shown) {
-                                                        li { key: "{n}-{card.id}", {card_button(card, selected)} }
-                                                    }
-                                                }
                                                 if here.len() > CELL_PREVIEW {
                                                     button {
                                                         class: "cell-more",
@@ -824,10 +902,15 @@ fn CardModal(id: String, rev: u64, selected: Signal<Option<String>>) -> Element 
                                     ul {
                                         for (n , commit) in commits.iter().enumerate() {
                                             li { key: "{n}",
-                                                span { class: "history-time", "{commit.day}, {commit.time}" }
-                                                span { class: "history-subject", "{commit.subject}" }
-                                                for change in commit.changes.iter() {
-                                                    {whats_view(change)}
+                                                p { class: "history-meta",
+                                                    span { "{commit.day}" }
+                                                    span { "{commit.time}" }
+                                                }
+                                                p { class: "history-subject", "{commit.subject}" }
+                                                p { class: "history-pills",
+                                                    for change in commit.changes.iter() {
+                                                        {whats_view(change)}
+                                                    }
                                                 }
                                             }
                                         }
@@ -1016,5 +1099,17 @@ mod cell_preview_tests {
         assert_eq!(cell_preview(3, false), (3, 0));
         assert_eq!(cell_preview(11, false), (3, 8));
         assert_eq!(cell_preview(11, true), (11, 0));
+    }
+}
+
+#[cfg(test)]
+mod revs_json_tests {
+    use super::{Revs, revs_json};
+
+    #[test]
+    fn revs_become_a_json_object() {
+        assert_eq!(revs_json(&Revs::new()), "{}");
+        let revs: Revs = [("a".into(), "01".into()), ("b\"".into(), "02".into())].into();
+        assert_eq!(revs_json(&revs), r#"{"a":"01","b\"":"02"}"#);
     }
 }

@@ -77,6 +77,16 @@ pub enum HistoryWhat {
         from: Option<String>,
         to: Option<String>,
     },
+    /// The `for:` line changed; lane names, `None` for none.
+    For {
+        from: Option<String>,
+        to: Option<String>,
+    },
+    /// Labels added to and removed from the card.
+    Labels {
+        added: Vec<String>,
+        removed: Vec<String>,
+    },
     /// Anything else in the card file.
     Edited,
     /// `board.md` changed.
