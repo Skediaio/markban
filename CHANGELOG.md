@@ -6,6 +6,8 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+## [0.6.0] - 2026-11-30
+
 ### Added
 
 - Viewer: a light/dark/system switch in the top bar, remembered per browser (`localStorage`, never written
@@ -91,6 +93,7 @@ First release.
 - Packages: `@markban/core` (WASM), `remark-markban`, `@markban/svelte` with a Vite plugin.
 - Release binaries for Linux, macOS and Windows and a one-line install for the CLI and the agent skill.
 
+[0.6.0]: https://github.com/Skediaio/markban/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/Skediaio/markban/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/Skediaio/markban/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/Skediaio/markban/compare/v0.5.0...v0.5.1
