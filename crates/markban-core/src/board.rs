@@ -11,6 +11,8 @@ use thiserror::Error;
 
 const COLUMN_ITEM_PREFIX: &str = "  - ";
 const ITEM_KEY_INDENT: usize = 4;
+const COLUMNS: &str = "columns";
+const LANES: &str = "lanes";
 
 /// A column mutation was refused.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -21,11 +23,15 @@ pub enum BoardError {
     UnknownColumn(String),
     #[error("column '{0}' already exists")]
     DuplicateColumn(String),
+    #[error("'{0}' is not a lane of this board")]
+    UnknownLane(String),
+    #[error("lane '{0}' already exists")]
+    DuplicateLane(String),
     #[error(transparent)]
     Value(#[from] ValueError),
 }
 
-/// One item of the `columns:` block, as found in the file.
+/// One item of the `columns:` or `lanes:` block, as found in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
     pub id: Option<String>,
@@ -69,12 +75,12 @@ impl BoardFile {
         self.to_string().into_bytes()
     }
 
-    /// `(header index, block end)`: the `columns:` line and the index after the block's last
+    /// `(header index, block end)`: the `key:` line and the index after the block's last
     /// non-blank line.
-    fn block(&self) -> Option<(usize, usize)> {
+    fn block(&self, key: &str) -> Option<(usize, usize)> {
         let lines = self.frontmatter.lines();
         let header = lines.iter().position(
-            |l| matches!(key_line(strip_eol(l)), Some(("columns", rest)) if rest.trim().is_empty()),
+            |l| matches!(key_line(strip_eol(l)), Some((k, rest)) if k == key && rest.trim().is_empty()),
         )?;
         let mut end = header + 1;
         let mut index = end;
@@ -95,13 +101,29 @@ impl BoardFile {
     /// Whether `board.md` has a `columns:` block.
     #[must_use]
     pub fn has_columns_block(&self) -> bool {
-        self.block().is_some()
+        self.block(COLUMNS).is_some()
+    }
+
+    /// Whether `board.md` has a `lanes:` block.
+    #[must_use]
+    pub fn has_lanes_block(&self) -> bool {
+        self.block(LANES).is_some()
     }
 
     /// The column items in file order.
     #[must_use]
     pub fn columns(&self) -> Vec<Column> {
-        let Some((header, end)) = self.block() else {
+        self.items(COLUMNS)
+    }
+
+    /// The lane items in file order.
+    #[must_use]
+    pub fn lanes(&self) -> Vec<Column> {
+        self.items(LANES)
+    }
+
+    fn items(&self, key: &str) -> Vec<Column> {
+        let Some((header, end)) = self.block(key) else {
             return Vec::new();
         };
         let lines = self.frontmatter.lines();
@@ -122,18 +144,18 @@ impl BoardFile {
             .collect()
     }
 
-    fn find_column(&self, id: &str) -> Result<Column, BoardError> {
-        self.columns()
+    fn find_item(&self, key: &str, id: &str) -> Result<Column, BoardError> {
+        self.items(key)
             .into_iter()
             .find(|c| c.id.as_deref() == Some(id))
-            .ok_or_else(|| BoardError::UnknownColumn(id.to_string()))
+            .ok_or_else(|| unknown(key, id))
     }
 
-    /// Line index where an item goes: before column `before`, or at the end of the block.
-    fn insertion_point(&self, before: Option<&str>) -> Result<usize, BoardError> {
-        let (_, end) = self.block().ok_or(BoardError::NoColumnsBlock)?;
+    /// Line index where an item goes: before item `before`, or at the end of the block.
+    fn insertion_point(&self, key: &str, before: Option<&str>) -> Result<usize, BoardError> {
+        let (_, end) = self.block(key).ok_or(BoardError::NoColumnsBlock)?;
         match before {
-            Some(id) => Ok(self.find_column(id)?.start),
+            Some(id) => Ok(self.find_item(key, id)?.start),
             None => Ok(end),
         }
     }
@@ -143,10 +165,22 @@ impl BoardFile {
     /// # Errors
     /// Unknown column, or a name with a line break.
     pub fn rename_column(&mut self, id: &str, name: &str) -> Result<(), BoardError> {
+        self.rename_item(COLUMNS, id, name)
+    }
+
+    /// Changes the `name` line of a lane (adds one when the item has none).
+    ///
+    /// # Errors
+    /// Unknown lane, or a name with a line break.
+    pub fn rename_lane(&mut self, id: &str, name: &str) -> Result<(), BoardError> {
+        self.rename_item(LANES, id, name)
+    }
+
+    fn rename_item(&mut self, key: &str, id: &str, name: &str) -> Result<(), BoardError> {
         if name.contains(['\n', '\r']) {
             return Err(ValueError::Newline.into());
         }
-        let column = self.find_column(id)?;
+        let column = self.find_item(key, id)?;
         let eol = self.frontmatter.dominant_eol();
         let lines = self.frontmatter.lines_mut();
         let existing = (column.start..column.end).find(|&i| {
@@ -186,13 +220,41 @@ impl BoardFile {
         name: &str,
         before: Option<&str>,
     ) -> Result<(), BoardError> {
+        self.add_item(COLUMNS, id, name, before)
+    }
+
+    /// Adds a lane item before lane `before`, or at the end. Creates the `lanes:` block (at
+    /// the end of the frontmatter) when the board has none.
+    ///
+    /// # Errors
+    /// Duplicate id, unknown anchor, or a value with a line break.
+    pub fn add_lane(
+        &mut self,
+        id: &str,
+        name: &str,
+        before: Option<&str>,
+    ) -> Result<(), BoardError> {
+        if self.block(LANES).is_none() {
+            let eol = self.frontmatter.dominant_eol();
+            self.frontmatter.lines_mut().push(format!("{LANES}:{eol}"));
+        }
+        self.add_item(LANES, id, name, before)
+    }
+
+    fn add_item(
+        &mut self,
+        key: &str,
+        id: &str,
+        name: &str,
+        before: Option<&str>,
+    ) -> Result<(), BoardError> {
         if id.contains(['\n', '\r']) || name.contains(['\n', '\r']) {
             return Err(ValueError::Newline.into());
         }
-        if self.columns().iter().any(|c| c.id.as_deref() == Some(id)) {
-            return Err(BoardError::DuplicateColumn(id.to_string()));
+        if self.items(key).iter().any(|c| c.id.as_deref() == Some(id)) {
+            return Err(duplicate(key, id));
         }
-        let at = self.insertion_point(before)?;
+        let at = self.insertion_point(key, before)?;
         let eol = self.frontmatter.dominant_eol();
         let id_line = rewrite_line(&format!("  - id:{eol}"), ITEM_KEY_INDENT, "id", id);
         let name_line = rewrite_line(&format!("    name:{eol}"), ITEM_KEY_INDENT, "name", name);
@@ -207,16 +269,28 @@ impl BoardFile {
     /// # Errors
     /// Unknown column or anchor.
     pub fn move_column(&mut self, id: &str, before: Option<&str>) -> Result<(), BoardError> {
-        let column = self.find_column(id)?;
+        self.move_item(COLUMNS, id, before)
+    }
+
+    /// Moves a lane item (all its lines) before lane `before`, or to the end.
+    ///
+    /// # Errors
+    /// Unknown lane or anchor.
+    pub fn move_lane(&mut self, id: &str, before: Option<&str>) -> Result<(), BoardError> {
+        self.move_item(LANES, id, before)
+    }
+
+    fn move_item(&mut self, key: &str, id: &str, before: Option<&str>) -> Result<(), BoardError> {
+        let column = self.find_item(key, id)?;
         if before == Some(id) {
             return Ok(());
         }
         // Validate the anchor before touching anything.
-        self.insertion_point(before)?;
+        self.insertion_point(key, before)?;
         let lines = self.frontmatter.lines_mut();
         let end = column.end.min(lines.len());
         let item: Vec<String> = lines.drain(column.start.min(end)..end).collect();
-        let at = self.insertion_point(before)?;
+        let at = self.insertion_point(key, before)?;
         let lines = self.frontmatter.lines_mut();
         let at = at.min(lines.len());
         lines.splice(at..at, item);
@@ -228,11 +302,39 @@ impl BoardFile {
     /// # Errors
     /// Unknown column.
     pub fn remove_column(&mut self, id: &str) -> Result<(), BoardError> {
-        let column = self.find_column(id)?;
+        self.remove_item(COLUMNS, id)
+    }
+
+    /// Removes a lane item (all its lines). An emptied `lanes:` line stays.
+    ///
+    /// # Errors
+    /// Unknown lane.
+    pub fn remove_lane(&mut self, id: &str) -> Result<(), BoardError> {
+        self.remove_item(LANES, id)
+    }
+
+    fn remove_item(&mut self, key: &str, id: &str) -> Result<(), BoardError> {
+        let column = self.find_item(key, id)?;
         let lines = self.frontmatter.lines_mut();
         let end = column.end.min(lines.len());
         lines.drain(column.start.min(end)..end);
         Ok(())
+    }
+}
+
+fn unknown(key: &str, id: &str) -> BoardError {
+    if key == LANES {
+        BoardError::UnknownLane(id.to_string())
+    } else {
+        BoardError::UnknownColumn(id.to_string())
+    }
+}
+
+fn duplicate(key: &str, id: &str) -> BoardError {
+    if key == LANES {
+        BoardError::DuplicateLane(id.to_string())
+    } else {
+        BoardError::DuplicateColumn(id.to_string())
     }
 }
 

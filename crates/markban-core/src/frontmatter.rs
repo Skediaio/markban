@@ -255,6 +255,34 @@ impl Frontmatter {
         Ok(())
     }
 
+    /// Like [`Frontmatter::set`], but an absent key is inserted right after the line of
+    /// `after` (and its indented continuation lines); without that key it goes last.
+    ///
+    /// # Errors
+    /// [`ValueError::Newline`] when `value` contains a line break.
+    pub fn set_after(&mut self, key: &str, value: &str, after: &str) -> Result<(), ValueError> {
+        if self.find(key).is_some() {
+            return self.set(key, value);
+        }
+        let Some(anchor) = self.find(after) else {
+            return self.set(key, value);
+        };
+        if value.contains(['\n', '\r']) {
+            return Err(ValueError::Newline);
+        }
+        let mut index = anchor + 1;
+        while self
+            .lines
+            .get(index)
+            .is_some_and(|l| strip_eol(l).starts_with([' ', '\t']))
+        {
+            index += 1;
+        }
+        let line = format!("{key}: {}{}", format_value(value), self.dominant_eol());
+        self.lines.insert(index.min(self.lines.len()), line);
+        Ok(())
+    }
+
     /// Removes the line of `key`. Returns whether it existed.
     pub fn remove(&mut self, key: &str) -> bool {
         match self.find(key) {

@@ -6,6 +6,13 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Added
+
+- Swimlanes: an optional `lanes:` list in `board.md` and a `lane:` key on cards (format 0.1, optional keys),
+  the commands `lane.add`, `lane.rename`, `lane.move`, `lane.remove` and a `lane` parameter on `card.add` and
+  `card.move`, warning `W004` for an unknown card lane, and in the CLI `markban lane add|rename|mv|rm`,
+  `add -l`, `mv -l` / `--no-lane` and `ls --lane`. Example: `examples/lanes-board`.
+
 ## [0.3.0] - 2026-11-30
 
 ### Changed

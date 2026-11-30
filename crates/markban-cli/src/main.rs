@@ -7,12 +7,12 @@ mod cli;
 mod remote;
 
 use clap::Parser;
-use cli::{BoardCmd, Cli, Cmd, ColCmd, Position, ServerCmd, UserCmd};
+use cli::{BoardCmd, Cli, Cmd, ColCmd, LaneCmd, Position, ServerCmd, UserCmd};
 use markban_core::Command;
 use markban_core::diagnostic::Severity;
 use markban_core::fs::{self, RunError};
 use markban_core::search::SearchResults;
-use markban_core::view::{self, BoardView, CardDetail};
+use markban_core::view::{self, BoardView, CardDetail, CardSummary};
 use markban_server::access;
 use remote::{Remote, RemoteError};
 use std::io::Write;
@@ -344,8 +344,17 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
         Cmd::Ls {
             column,
             archived,
+            lane,
             json,
-        } => ls(&target.view()?, column.as_deref(), archived, json)?,
+        } => ls(
+            &target.view()?,
+            &LsFilter {
+                column: column.as_deref(),
+                lane: lane.as_deref(),
+                archived,
+            },
+            json,
+        )?,
         Cmd::Show { id, json } => show(&target.card(&id)?, json)?,
         Cmd::Search { terms, json } => {
             let terms = search_terms(&terms)?;
@@ -355,6 +364,7 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
         Cmd::Add {
             title,
             column,
+            lane,
             description,
             id,
             position: Position { top, before, after },
@@ -363,6 +373,7 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
             one(Command::CardAdd {
                 title,
                 column,
+                lane,
                 description,
                 id,
                 top,
@@ -373,10 +384,13 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
         Cmd::Mv {
             id,
             column,
+            lane,
+            no_lane,
             position: Position { top, before, after },
         } => one(Command::CardMove {
             id,
             column,
+            lane: if no_lane { Some(String::new()) } else { lane },
             top,
             before,
             after,
@@ -402,6 +416,7 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
         Cmd::Archive { id } => one(Command::CardArchive { id })?,
         Cmd::Unarchive { id } => one(Command::CardUnarchive { id })?,
         Cmd::Col(col) => one(column_command(col))?,
+        Cmd::Lane(lane) => one(lane_command(lane))?,
         Cmd::Init { title, columns } => {
             let init = [Command::BoardInit { title, columns }];
             match target {
@@ -454,6 +469,15 @@ fn column_command(col: ColCmd) -> Command {
     }
 }
 
+fn lane_command(lane: LaneCmd) -> Command {
+    match lane {
+        LaneCmd::Add { name, id, before } => Command::LaneAdd { name, id, before },
+        LaneCmd::Rename { lane, name } => Command::LaneRename { lane, name },
+        LaneCmd::Mv { lane, before } => Command::LaneMove { lane, before },
+        LaneCmd::Rm { lane, move_to } => Command::LaneRemove { lane, move_to },
+    }
+}
+
 fn load(
     dir: &Path,
 ) -> Result<
@@ -482,31 +506,64 @@ fn json_line<T: serde::Serialize>(value: &T) -> Result<String, Fail> {
         .map_err(|e| format!("cannot encode JSON: {e}"))?)
 }
 
-fn ls(
-    board_view: &BoardView,
-    filter: Option<&str>,
+/// What `markban ls` shows: everything, or a column, a lane or the archived cards.
+struct LsFilter<'a> {
+    column: Option<&'a str>,
+    lane: Option<&'a str>,
     archived: bool,
-    json: bool,
-) -> Result<(), Fail> {
+}
+
+fn ls(board_view: &BoardView, filter: &LsFilter<'_>, json: bool) -> Result<(), Fail> {
     if json {
         emit_json(&json_line(board_view)?);
         return Ok(());
     }
-    emit(&render_ls(board_view, filter, archived)?);
+    emit(&render_ls(board_view, filter)?);
     Ok(())
 }
 
-fn render_ls(view: &BoardView, filter: Option<&str>, archived: bool) -> Result<String, Fail> {
-    if archived {
+/// `<id>  <title>`, plus `  [<lane>]` for a card in a lane.
+fn card_line(card: &CardSummary) -> String {
+    match &card.lane {
+        Some(lane) => format!("{}  {}  [{lane}]\n", card.id, card.title),
+        None => format!("{}  {}\n", card.id, card.title),
+    }
+}
+
+fn render_ls(view: &BoardView, filter: &LsFilter<'_>) -> Result<String, Fail> {
+    if filter.archived {
         let mut out = format!("# {}\n", view.title);
         out.push_str(&format!("## Archived ({})\n", view.archived.len()));
         for card in &view.archived {
-            out.push_str(&format!("{}  {}\n", card.id, card.title));
+            out.push_str(&card_line(card));
         }
         return Ok(out);
     }
-    let unsorted_only = filter.is_some_and(|f| f.eq_ignore_ascii_case("unsorted"));
-    let only = match filter {
+    let lane_id = match filter.lane {
+        Some(f) => Some(
+            view.lanes
+                .iter()
+                .find(|l| l.id.eq_ignore_ascii_case(f) || l.name.eq_ignore_ascii_case(f))
+                .map(|l| l.id.as_str())
+                .ok_or_else(|| {
+                    let valid: Vec<&str> = view.lanes.iter().map(|l| l.id.as_str()).collect();
+                    Fail::from(format!(
+                        "unknown lane '{f}'; valid lanes: {}",
+                        if valid.is_empty() {
+                            "(none)".to_string()
+                        } else {
+                            valid.join(", ")
+                        }
+                    ))
+                })?,
+        ),
+        None => None,
+    };
+    let in_lane = |card: &&CardSummary| lane_id.is_none_or(|id| card.lane.as_deref() == Some(id));
+    let unsorted_only = filter
+        .column
+        .is_some_and(|f| f.eq_ignore_ascii_case("unsorted"));
+    let only = match filter.column {
         Some(f) if !unsorted_only => Some(
             view.columns
                 .iter()
@@ -530,21 +587,23 @@ fn render_ls(view: &BoardView, filter: Option<&str>, archived: bool) -> Result<S
             if only.is_some_and(|id| id != column.id) {
                 continue;
             }
+            let cards: Vec<&CardSummary> = column.cards.iter().filter(in_lane).collect();
             out.push_str(&format!(
                 "## {} ({}) {}\n",
                 column.name,
                 column.id,
-                column.cards.len()
+                cards.len()
             ));
-            for card in &column.cards {
-                out.push_str(&format!("{}  {}\n", card.id, card.title));
+            for card in cards {
+                out.push_str(&card_line(card));
             }
         }
     }
-    if (only.is_none() || unsorted_only) && !view.unsorted.is_empty() {
-        out.push_str(&format!("## Unsorted {}\n", view.unsorted.len()));
-        for card in &view.unsorted {
-            out.push_str(&format!("{}  {}\n", card.id, card.title));
+    let unsorted: Vec<&CardSummary> = view.unsorted.iter().filter(in_lane).collect();
+    if (only.is_none() || unsorted_only) && !unsorted.is_empty() {
+        out.push_str(&format!("## Unsorted {}\n", unsorted.len()));
+        for card in unsorted {
+            out.push_str(&card_line(card));
         }
     }
     if !view.archived.is_empty() {
@@ -573,6 +632,9 @@ fn show(card: &CardDetail, json: bool) -> Result<(), Fail> {
         card.title,
         card.column.as_deref().unwrap_or("")
     );
+    if let Some(lane) = &card.lane {
+        out.push_str(&format!("lane: {lane}\n"));
+    }
     if !card.description.is_empty() {
         out.push('\n');
         out.push_str(&card.description);

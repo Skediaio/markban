@@ -35,6 +35,13 @@ fn boards() -> &'static Vec<Board> {
         let mut boards: Vec<Board> = dirs.iter().filter_map(|d| load(d).unwrap().0).collect();
         let empty = "---\nmarkban: 0.1\ntitle: Empty\ncolumns:\n---\n";
         boards.push(Board::parse(empty.as_bytes(), vec![], vec![]).0.unwrap());
+        let laned = "---\nmarkban: 0.1\ntitle: Laned\ncolumns:\n  - id: todo\n    name: To do\n  - id: done\n    name: Done\nlanes:\n  - id: design\n    name: Design\n    x: 1\n  - id: dev\n    name: Dev\n---\n";
+        let cards = vec![
+            ("a.md".to_string(), b"---\ntitle: A\ncolumn: todo\nlane: design\norder: 1\n---\n".to_vec()),
+            ("b.md".to_string(), b"---\ntitle: B\ncolumn: todo\nlane: nope\norder: 2\narchived: true\n---\n".to_vec()),
+            ("c.md".to_string(), b"---\ntitle: C\ncolumn: done\nlane: dev\narchived: true\n---\n".to_vec()),
+        ];
+        boards.push(Board::parse(laned.as_bytes(), cards, vec![]).0.unwrap());
         boards
     })
 }
@@ -52,6 +59,10 @@ fn pool() -> Vec<String> {
     for board in boards() {
         words.extend(board.cards.keys().cloned());
         for c in board.board.columns() {
+            words.extend(c.id);
+            words.extend(c.name);
+        }
+        for c in board.board.lanes() {
             words.extend(c.id);
             words.extend(c.name);
         }
@@ -77,21 +88,33 @@ fn command() -> impl Strategy<Value = Command> {
     prop_oneof![
         (text(), proptest::collection::vec(text(), 0..4))
             .prop_map(|(title, columns)| Command::BoardInit { title, columns }),
-        (text(), opt(), opt(), opt(), any::<bool>(), opt(), opt()).prop_map(
-            |(title, column, description, id, top, before, after)| Command::CardAdd {
-                title,
-                column,
-                description,
+        (
+            text(),
+            opt(),
+            opt(),
+            opt(),
+            opt(),
+            any::<bool>(),
+            opt(),
+            opt()
+        )
+            .prop_map(
+                |(title, column, lane, description, id, top, before, after)| Command::CardAdd {
+                    title,
+                    column,
+                    lane,
+                    description,
+                    id,
+                    top,
+                    before,
+                    after
+                }
+            ),
+        (text(), opt(), opt(), any::<bool>(), opt(), opt()).prop_map(
+            |(id, column, lane, top, before, after)| Command::CardMove {
                 id,
-                top,
-                before,
-                after
-            }
-        ),
-        (text(), opt(), any::<bool>(), opt(), opt()).prop_map(
-            |(id, column, top, before, after)| Command::CardMove {
-                id,
                 column,
+                lane,
                 top,
                 before,
                 after
@@ -117,6 +140,10 @@ fn command() -> impl Strategy<Value = Command> {
         (text(), text()).prop_map(|(column, name)| Command::ColumnRename { column, name }),
         (text(), opt()).prop_map(|(column, before)| Command::ColumnMove { column, before }),
         (text(), opt()).prop_map(|(column, move_to)| Command::ColumnRemove { column, move_to }),
+        (text(), opt(), opt()).prop_map(|(name, id, before)| Command::LaneAdd { name, id, before }),
+        (text(), text()).prop_map(|(lane, name)| Command::LaneRename { lane, name }),
+        (text(), opt()).prop_map(|(lane, before)| Command::LaneMove { lane, before }),
+        (text(), opt()).prop_map(|(lane, move_to)| Command::LaneRemove { lane, move_to }),
     ]
 }
 
@@ -199,6 +226,7 @@ fn added_titles_and_names_read_back_unchanged() {
             &Command::CardAdd {
                 title: title.into(),
                 column: None,
+                lane: None,
                 description: None,
                 id: None,
                 top: false,

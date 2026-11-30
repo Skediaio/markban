@@ -179,6 +179,7 @@ body {
   font-weight: 500;
   line-height: 1.4;
 }
+.hit-lane { display: inline-flex; align-items: center; gap: 4px; }
 .search-extra { margin: 8px 0 0; color: var(--muted); font-size: 0.9rem; }
 
 .banner {
@@ -303,6 +304,17 @@ p.error { margin-top: 0; }
   font-size: 12px;
   font-weight: 500;
 }
+.meta-lane {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--column);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
 .divider { border: none; border-top: 1px solid var(--divider); margin: 16px 0; }
 
 .close {
@@ -340,7 +352,50 @@ p.error { margin-top: 0; }
 .markdown .hl-variable { color: var(--hl-variable); }
 .markdown .hl-entity.hl-other.hl-attribute-name { color: var(--hl-function); }
 
+/* Swimlanes: one grid, a sticky label column on the left, one row per lane. */
+.lane-grid {
+  --label-w: 160px;
+  display: grid;
+  grid-template-columns: var(--label-w) repeat(var(--n), 260px);
+  column-gap: 16px;
+  row-gap: 12px;
+  align-items: start;
+  width: max-content;
+}
+.lane-corner { position: sticky; left: 0; }
+.lane-colhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0;
+  padding: 2px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.lane-label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding: 12px 8px 12px 0;
+  background: var(--bg);
+}
+.lane-name { display: block; font-size: 15px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.lane-count { display: block; font-size: 12px; color: var(--muted); }
+.lane-label.muted .lane-name { color: var(--muted); }
+.lane-cell {
+  min-height: 48px;
+  background: var(--column);
+  border-radius: 14px;
+  padding: 12px;
+}
+.lane-cell.muted { background: transparent; border: 1px dashed var(--input-border); }
+
 @media (max-width: 600px) {
+  .lane-grid { --label-w: 120px; }
+  .columns.laned { scroll-snap-type: none; }
   .app { padding: 12px; }
   .columns { scroll-snap-type: x mandatory; }
   .column { flex-basis: 85vw; }

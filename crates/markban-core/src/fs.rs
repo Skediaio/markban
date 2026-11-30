@@ -429,33 +429,44 @@ enum BoardAt {
     Split(Vec<u8>),
 }
 
-fn column_ids(board: &Board) -> BTreeSet<String> {
-    board
-        .board
-        .columns()
-        .into_iter()
-        .filter_map(|c| c.id)
-        .collect()
+/// Ids of the columns and of the lanes (kept apart: a lane may share an id with a column).
+fn item_ids(board: &Board) -> (BTreeSet<String>, BTreeSet<String>) {
+    let ids = |items: Vec<crate::board::Column>| items.into_iter().filter_map(|c| c.id).collect();
+    (ids(board.board.columns()), ids(board.board.lanes()))
 }
 
 fn board_placement(before: &Board, after: &Board) -> BoardAt {
-    let (old, new) = (column_ids(before), column_ids(after));
-    let removes = old.difference(&new).next().is_some();
-    let added: Vec<_> = after
+    let ((old_cols, old_lanes), (new_cols, new_lanes)) = (item_ids(before), item_ids(after));
+    let removes = old_cols.difference(&new_cols).next().is_some()
+        || old_lanes.difference(&new_lanes).next().is_some();
+    let added_cols: Vec<_> = after
         .board
         .columns()
         .into_iter()
-        .filter(|c| c.id.as_ref().is_some_and(|id| !old.contains(id)))
+        .filter(|c| c.id.as_ref().is_some_and(|id| !old_cols.contains(id)))
         .collect();
-    match (added.is_empty(), removes) {
+    let added_lanes: Vec<_> = after
+        .board
+        .lanes()
+        .into_iter()
+        .filter(|c| c.id.as_ref().is_some_and(|id| !old_lanes.contains(id)))
+        .collect();
+    match (added_cols.is_empty() && added_lanes.is_empty(), removes) {
         (_, false) => BoardAt::First,
         (true, true) => BoardAt::Last,
         (false, true) => {
             let mut union = before.board.clone();
-            for column in added {
+            for column in added_cols {
                 let Some(id) = column.id else { continue };
                 let name = column.name.unwrap_or_else(|| id.clone());
                 if union.add_column(&id, &name, None).is_err() {
+                    return BoardAt::Last;
+                }
+            }
+            for lane in added_lanes {
+                let Some(id) = lane.id else { continue };
+                let name = lane.name.unwrap_or_else(|| id.clone());
+                if union.add_lane(&id, &name, None).is_err() {
                     return BoardAt::Last;
                 }
             }
@@ -644,7 +655,7 @@ fn apply_boards(
 ///   the first write, so a conflict normally leaves the directory untouched; only a conflict
 ///   arising between that check and a later write can leave earlier files applied.
 /// - Order, so that the board on disk never has a card whose column is missing (E007) at any
-///   point: if `board.md` only gains columns (or keeps them) it is written first; if it only
+///   point: if `board.md` only gains columns or lanes (or keeps them) it is written first; if it only
 ///   loses columns it is written last, after the cards moved away; if it does both, a
 ///   `board.md` with the union of old and new columns is written first and the final one last.
 ///   The cards in between are written as creations, then modifications, then deletions. A

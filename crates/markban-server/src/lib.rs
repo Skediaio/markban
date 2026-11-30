@@ -626,7 +626,10 @@ fn for_log(cmd: &Command) -> Command {
             clip_opt(description);
             clip_opt(append);
         }
-        Command::ColumnAdd { name, .. } | Command::ColumnRename { name, .. } => clip(name),
+        Command::ColumnAdd { name, .. }
+        | Command::ColumnRename { name, .. }
+        | Command::LaneAdd { name, .. }
+        | Command::LaneRename { name, .. } => clip(name),
         _ => {}
     }
     cmd

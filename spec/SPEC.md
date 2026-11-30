@@ -55,6 +55,11 @@ columns:
     name: Doing
   - id: done
     name: Done
+lanes:
+  - id: design
+    name: Design
+  - id: dev
+    name: Development
 ---
 
 Optional free Markdown describing the board.
@@ -67,9 +72,17 @@ Optional free Markdown describing the board.
 | `columns` | yes | List of columns. List order is display order. |
 | `columns[].id` | yes | `[a-z0-9]+(-[a-z0-9]+)*`, unique. Cards refer to it. Never renamed. |
 | `columns[].name` | yes | Display name. Rename a column by changing this. |
+| `lanes` | no | List of swimlanes: horizontal rows across all columns. List order is display order. |
+| `lanes[].id` | yes | Same rules as a column id, unique among lanes. Cards refer to it. Never renamed. |
+| `lanes[].name` | yes | Display name. |
 
-A column item starts with `  - id: <id>`; its other keys follow on lines indented by four spaces. Unknown item
-keys are preserved. Everything after the closing `---` is the board description.
+A column or lane item starts with `  - id: <id>`; its other keys follow on lines indented by four spaces.
+Unknown item keys are preserved. Everything after the closing `---` is the board description.
+
+**Lanes** group cards across the columns, for example per theme, team or urgency. They are optional: a board
+without `lanes` has no lanes and looks as before. Lanes do not change the order of a column: `order` still sorts
+a whole column, and a viewer shows each lane's cards of that column in that order. Cards without a valid lane
+are shown in a last row, "No lane", when the board has lanes.
 
 ## 4. Card files (`cards/<id>.md`)
 
@@ -93,6 +106,7 @@ Sessions expire after 5 minutes instead of 30.
 | `title` | yes | One line. |
 | `column` | yes | A `columns[].id` of `board.md`. |
 | `order` | no | Decimal number matching `-?[0-9]+(\.[0-9]+)?` (`-12`, `1500`, `1500.25`). Sort key within the column, ascending. |
+| `lane` | no | A `lanes[].id` of `board.md`. Missing: the card has no lane. An id that is not a lane is `W004`; the card is shown under "No lane". |
 | `archived` | no | Only `true` is valid: the card is archived — hidden from listings and viewers by default (a viewer may offer a read-only "show archived" switch), not counted for positions or `W002`. Any other value is `W003` and the card counts as active. |
 
 Everything after the closing `---` is the description, free Markdown. Unknown keys are preserved.
@@ -122,6 +136,8 @@ These rules hold for agents editing by hand and for tools.
 - **Archive a card**: add `archived: true` to its frontmatter; the card keeps its `column` and `order`.
   **Unarchive**: remove that line.
 - **Add, rename or reorder a column**: edit `columns` in `board.md`. Keep every `id`.
+- **Put a card in a lane**: set `lane` to a lane id; remove the line to take it out of its lane. Add, rename
+  or reorder lanes in `lanes` in `board.md`; remove a lane only when no card refers to it (archived cards count).
 - **Remove a column**: only when no card refers to it (archived cards count); move or remove its cards first.
 - Preserve unknown keys, lines and content. Keep line endings as they are.
 - Never write a file partially: write a temporary file next to it and rename it into place.
@@ -155,6 +171,7 @@ Warnings do not make a board invalid:
 | `W001` | A file or directory in `cards/` that is not `<id>.md`, or a symbolic link (`symbolic link ignored`). `.markban.lock` is not reported. |
 | `W002` | Two active cards in one column with the same `order` (ties sort by id). |
 | `W003` | `archived` with a value other than `true`; the card counts as active. |
+| `W004` | Card `lane` is not a lane of `board.md` (or the board has no `lanes`); the card counts as without a lane. A malformed or duplicated lane id or a lane without a name in `board.md` is `E004`. |
 
 A viewer shows cards with an unknown column in an extra "Unsorted" column and still renders the rest.
 
@@ -167,8 +184,8 @@ Column parameters accept an id or a name (case-insensitive). Positions are ancho
 | Command | Parameters |
 |---|---|
 | `board.init` | `title`, `columns` (names) |
-| `card.add` | `title`, `column?` (default: first), `description?`, `id?`, position† |
-| `card.move` | `id`, `column?`, position† |
+| `card.add` | `title`, `column?` (default: first), `lane?`, `description?`, `id?`, position† |
+| `card.move` | `id`, `column?`, `lane?`§, position† |
 | `card.edit` | `id`, `title?`, `description?`, `append?`, `if_unchanged?`‡ |
 | `card.remove` | `id` |
 | `card.archive` | `id` |
@@ -177,8 +194,17 @@ Column parameters accept an id or a name (case-insensitive). Positions are ancho
 | `column.rename` | `column`, `name` |
 | `column.move` | `column`, `before?` (column; default: end) |
 | `column.remove` | `column`, `move_to?` (column) |
+| `lane.add` | `name`, `id?`, `before?` (lane; default: end) |
+| `lane.rename` | `lane`, `name` |
+| `lane.move` | `lane`, `before?` (lane; default: end) |
+| `lane.remove` | `lane`, `move_to?` (lane) |
 
 † Position: one of `top: true`, `before: <card id>`, `after: <card id>`; default the end of the column.
+
+§ `lane`: a lane id or name (case-insensitive); an empty string takes the card out of its lane; left out, the
+lane stays as it is. `card.move` with only `lane` changes the lane and keeps the card's place in its column.
+Lane parameters accept an id or a name. `lane.remove` counts archived cards like `column.remove`: with
+`move_to` they move to that lane, without it the command is refused with the counts.
 
 ‡ `if_unchanged`: the SHA-256 (64 hex digits) of the card file as last read; `markban show --json` prints it as
 `sha256`. When the card changed since, the edit is refused as contention (exit code 3) and nothing is written.
@@ -202,19 +228,22 @@ too: with `move_to` they move along, without it the command is refused with the 
 
 ```
 markban init "Title" COL...      # create a board in the current directory
-markban ls [Column] [--archived] # whole board, one line per card
+markban ls [Column] [--lane L] [--archived]  # whole board, one line per card
 markban show <id>               # one card with its description
 markban search <term>…          # every card, column and board field with all terms
-markban add "Title" [-c Doing] [-d "text"] [--top | --before <id> | --after <id>]
-markban mv <id> [Column] [--top | --before <id> | --after <id>]
+markban add "Title" [-c Doing] [-l Lane] [-d "text"] [--top | --before <id> | --after <id>]
+markban mv <id> [Column] [-l Lane | --no-lane] [--top | --before <id> | --after <id>]
 markban edit <id> [--title "..."] [-d "..." | --append "..."]
 markban rm <id>
 markban archive <id>            # hide a done card; its file, column and place stay
 markban unarchive <id>          # back, in its old column and place
 markban col add|rename|mv|rm ...
+markban lane add|rename|mv|rm ...
 markban run < commands.jsonl    # many commands, all or nothing
 markban check
 ```
+
+In `markban ls`, a card in a lane prints its lane id as a third field: `<id>  <title>  [<lane>]`.
 
 Success prints the affected id only. An error is one line saying what is wrong and what is valid.
 `markban ls` prints at most one line about problems (`! N problem(s); run markban check`); `markban check`
@@ -369,5 +398,5 @@ the environment, so a proxy set there sees the server's host name (for `https://
 
 ## Reserved for later versions
 
-Labels, assignees, due dates, WIP limits, checklists, comments, attachments, card relations. Tools
+Labels, assignees, due dates, WIP limits (per column or per lane), checklists, comments, attachments, card relations. Tools
 preserve such keys and content today; they get a meaning in a later version.

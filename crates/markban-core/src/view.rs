@@ -15,6 +15,15 @@ pub struct CardSummary {
     /// Present only when true: set on archived cards of [`view_with_archived`].
     #[serde(default, skip_serializing_if = "is_false")]
     pub archived: bool,
+    /// The card's lane id, only when it is a lane of the board; omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaneView {
+    pub id: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +38,9 @@ pub struct BoardView {
     pub title: String,
     pub description: String,
     pub columns: Vec<ColumnView>,
+    /// The board's lanes in display order; omitted when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lanes: Vec<LaneView>,
     /// Cards whose column is missing or not a column of the board, sorted by id.
     pub unsorted: Vec<CardSummary>,
     /// Archived cards, sorted by id: hidden from `columns` and `unsorted`.
@@ -49,6 +61,9 @@ pub struct CardDetail {
     /// Present only when true, so an active card serializes exactly as before.
     #[serde(default, skip_serializing_if = "is_false")]
     pub archived: bool,
+    /// The card's `lane` value as written; omitted when it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane: Option<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -71,6 +86,7 @@ pub fn card(board: &Board, id: &str) -> Option<CardDetail> {
         description: body.trim_end_matches(['\n', '\r']).to_string(),
         sha256: crate::sha256_hex(&card.to_bytes()),
         archived: card.is_archived(),
+        lane: text(card, "lane"),
     })
 }
 
@@ -92,6 +108,22 @@ fn text(card: &CardFile, key: &str) -> Option<String> {
     card.get(key)?.ok().filter(|v| !v.is_empty())
 }
 
+/// `(id, name)` of the usable items of a `columns:` or `lanes:` block: first-seen ids only,
+/// a missing name falls back to the id.
+fn named_items(items: Vec<crate::board::Column>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for item in items {
+        if let Some(id) = item.id.filter(|id| !out.iter().any(|(seen, _)| seen == id)) {
+            let name = item
+                .name
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| id.clone());
+            out.push((id, name));
+        }
+    }
+    out
+}
+
 /// Builds the view. Sorting follows spec section 4: cards with an `order` ascending (exact
 /// decimal comparison), ties by id; then cards without a valid `order`, by id.
 #[must_use]
@@ -108,19 +140,8 @@ pub fn view_with_archived(board: &Board) -> BoardView {
 
 fn build(board: &Board, include_archived: bool) -> BoardView {
     let file = &board.board;
-    let mut columns: Vec<(String, String)> = Vec::new();
-    for column in file.columns() {
-        if let Some(id) = column
-            .id
-            .filter(|id| !columns.iter().any(|(seen, _)| seen == id))
-        {
-            let name = column
-                .name
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| id.clone());
-            columns.push((id, name));
-        }
-    }
+    let columns = named_items(file.columns());
+    let lanes = named_items(file.lanes());
 
     let mut by_column: BTreeMap<&str, Vec<Entry>> = BTreeMap::new();
     let mut unsorted = Vec::new();
@@ -130,6 +151,7 @@ fn build(board: &Board, include_archived: bool) -> BoardView {
             id: id.clone(),
             title: text(card, "title").unwrap_or_else(|| id.clone()),
             archived: include_archived && card.is_archived(),
+            lane: text(card, "lane").filter(|l| lanes.iter().any(|(id, _)| id == l)),
         };
         if !include_archived && card.is_archived() {
             archived.push(summary);
@@ -167,6 +189,10 @@ fn build(board: &Board, include_archived: bool) -> BoardView {
             .unwrap_or_default(),
         description: file.description.trim().to_string(),
         columns,
+        lanes: lanes
+            .into_iter()
+            .map(|(id, name)| LaneView { id, name })
+            .collect(),
         unsorted,
         archived,
         diagnostics: check(board),

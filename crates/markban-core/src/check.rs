@@ -27,10 +27,10 @@ fn value(card: &CardFile, key: &str) -> Result<Option<String>, ValueError> {
 #[must_use]
 pub fn check(board: &Board) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let column_ids = check_board_file(board, &mut out);
+    let (column_ids, lane_ids) = check_board_file(board, &mut out);
     let mut orders: BTreeMap<(String, Decimal), Vec<&str>> = BTreeMap::new();
     for (id, card) in &board.cards {
-        check_card(id, card, &column_ids, &mut out, &mut orders);
+        check_card(id, card, &column_ids, &lane_ids, &mut out, &mut orders);
     }
     for ((column, _), ids) in &orders {
         for later in ids.iter().skip(1) {
@@ -61,8 +61,8 @@ fn card_line(board: &Board, id: &str, key: &str) -> Option<u32> {
     board.cards.get(id)?.frontmatter.as_ref()?.line_of(key)
 }
 
-/// Checks `board.md`; returns the valid, first-seen column ids in order.
-fn check_board_file(board: &Board, out: &mut Vec<Diagnostic>) -> Vec<String> {
+/// Checks `board.md`; returns the valid, first-seen column ids and lane ids in order.
+fn check_board_file(board: &Board, out: &mut Vec<Diagnostic>) -> (Vec<String>, Vec<String>) {
     let file = &board.board;
     let fm = &file.frontmatter;
     let mut push = |code, line, message: String| {
@@ -104,14 +104,29 @@ fn check_board_file(board: &Board, out: &mut Vec<Diagnostic>) -> Vec<String> {
                 .to_string(),
         );
     }
+    let ids = check_items(file.columns(), "column", out);
+    let lanes = check_items(file.lanes(), "lane", out);
+    (ids, lanes)
+}
+
+/// Checks the items of `columns:` or `lanes:` (`kind` is "column" or "lane"); returns the
+/// valid, first-seen ids in order.
+fn check_items(
+    items: Vec<crate::board::Column>,
+    kind: &str,
+    out: &mut Vec<Diagnostic>,
+) -> Vec<String> {
+    let mut push = |code, line, message: String| {
+        out.push(Diagnostic::new(code, BOARD_FILE, line, message));
+    };
     let mut seen = BTreeSet::new();
     let mut ids = Vec::new();
-    for column in file.columns() {
+    for column in items {
         for (key, e) in &column.errors {
             push(
                 Code::E009,
                 Some(column.line()),
-                format!("column {key}: {e}"),
+                format!("{kind} {key}: {e}"),
             );
         }
         match column.id.as_deref() {
@@ -120,7 +135,7 @@ fn check_board_file(board: &Board, out: &mut Vec<Diagnostic>) -> Vec<String> {
                     push(
                         Code::E004,
                         Some(column.line()),
-                        "column item has no `id`; add `  - id: <id>`".to_string(),
+                        format!("{kind} item has no `id`; add `  - id: <id>`"),
                     );
                 }
             }
@@ -128,13 +143,13 @@ fn check_board_file(board: &Board, out: &mut Vec<Diagnostic>) -> Vec<String> {
                 Code::E004,
                 Some(column.line()),
                 format!(
-                    "column id '{id}' is malformed; use lowercase letters, digits and single '-'"
+                    "{kind} id '{id}' is malformed; use lowercase letters, digits and single '-'"
                 ),
             ),
             Some(id) if !seen.insert(id.to_string()) => push(
                 Code::E004,
                 Some(column.line()),
-                format!("column id '{id}' is used twice; ids must be unique"),
+                format!("{kind} id '{id}' is used twice; ids must be unique"),
             ),
             Some(id) => ids.push(id.to_string()),
         }
@@ -145,7 +160,7 @@ fn check_board_file(board: &Board, out: &mut Vec<Diagnostic>) -> Vec<String> {
                 Code::E004,
                 Some(column.line()),
                 format!(
-                    "column '{}' has no `name`; add `    name: <name>`",
+                    "{kind} '{}' has no `name`; add `    name: <name>`",
                     column.id.as_deref().unwrap_or("?")
                 ),
             );
@@ -158,6 +173,7 @@ fn check_card<'a>(
     id: &str,
     card: &'a CardFile,
     column_ids: &[String],
+    lane_ids: &[String],
     out: &mut Vec<Diagnostic>,
     orders: &mut BTreeMap<(String, Decimal), Vec<&'a str>>,
 ) {
@@ -237,6 +253,23 @@ fn check_card<'a>(
                 }
             }
         },
+    }
+
+    match value(card, "lane") {
+        Err(e) => push(Code::E009, fm.line_of("lane"), e.to_string()),
+        Ok(Some(l)) if !lane_ids.contains(&l) => push(
+            Code::W004,
+            fm.line_of("lane"),
+            format!(
+                "card lane '{l}' is not a lane; lanes: {}; the card counts as without a lane",
+                if lane_ids.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    lane_ids.join(", ")
+                }
+            ),
+        ),
+        Ok(_) => {}
     }
 
     match value(card, "archived") {

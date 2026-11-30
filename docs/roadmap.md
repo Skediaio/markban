@@ -31,6 +31,7 @@ Iteration 1: agents run a board through `markban`, people watch it in a read-onl
 | 17 | Search: linear scan in core, `markban search` (local + remote), viewer search box, `@markban/core` API | Done 2026-11-22 |
 | 18 | Viewer restyle: new palette, light and dark | Done 2026-11-30 (v0.3.0) |
 | 19 | Release process: SemVer, `CHANGELOG.md`, `scripts/release.sh`, versioned viewer image | Done 2026-11-30 |
+| 20 | Swimlanes: `lanes:` in `board.md`, `lane:` on cards, `W004`, `lane.*` commands, CLI, viewer rows | Done 2026-11-30 (v0.4.0); `@markban/svelte` does not draw lanes yet |
 
 ## Open
 
@@ -69,9 +70,7 @@ Optional. Each one needs a decision in `docs/decisions.md` and, for anything tou
   and small status badges (blocked, P0 to P3, agent or person assigned), to see the board at a glance. Front end
   only at first: labels are read from the frontmatter and do not change the format if they reuse existing keys.
   Ties in with format v0.2 (labels, assignee) in the milestone table.
-- **Vertical categories (swimlanes).** Horizontal lanes that cut across the columns, for example an Expedite lane
-  for urgent bugs (at most two cards, a person decides what enters), and lanes per theme or sprint (Billing,
-  Onboarding, Design and website). Open points: a lane is a card key (`lane:`) or a separate board
-  section; whether WIP limits apply per lane and per column; and whether a sprint is a lane or a label.
+- **Vertical categories (swimlanes).** Built as lanes in v0.4.0 (see `docs/decisions.md`). Still open: WIP
+  limits per lane, and whether a sprint is a lane or a label.
 - **WIP limits.** Already mentioned as out of scope in `spec/SPEC.md`; the mock-up shows them per column
   (for example "WIP 3/4"). Decide together with swimlanes, since both change how the board is validated.

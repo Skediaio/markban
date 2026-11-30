@@ -195,7 +195,9 @@ fn BoardPage(view: BoardView, selected: Signal<Option<String>>) -> Element {
                 }
             }
         }
-        if query().trim().is_empty() {
+        if query().trim().is_empty() && !view.lanes.is_empty() {
+            LaneGrid { view: view.clone(), show_archived: show_archived(), selected }
+        } else if query().trim().is_empty() {
             div { class: "columns",
                 for column in view.columns.iter() {
                     Column {
@@ -228,6 +230,23 @@ fn visible(cards: &[CardSummary], show_archived: bool) -> Vec<CardSummary> {
         .filter(|c| show_archived || !c.archived)
         .cloned()
         .collect()
+}
+
+/// The lane name of the card `id` when it has a valid lane, looked up in the view's summaries.
+fn hit_lane_name(view: &BoardView, id: &str) -> Option<String> {
+    let lane = view
+        .columns
+        .iter()
+        .flat_map(|c| &c.cards)
+        .chain(&view.unsorted)
+        .chain(&view.archived)
+        .find(|c| c.id == id)?
+        .lane
+        .as_deref()?;
+    view.lanes
+        .iter()
+        .find(|l| l.id == lane)
+        .map(|l| l.name.clone())
 }
 
 /// The displayed column name of a card hit: its column id resolved through the view, or
@@ -267,6 +286,12 @@ fn SearchResultsPanel(
                                 span { class: "hit-meta",
                                     span { class: "card-id", "{hit.id}" }
                                     span { class: "hit-column", "{hit_column_name(&view, hit.column.as_deref())}" }
+                                    if let Some(lane) = hit_lane_name(&view, &hit.id) {
+                                        span { class: "hit-column hit-lane",
+                                            {icon("rows-3", 12)}
+                                            "{lane}"
+                                        }
+                                    }
                                     if hit.archived {
                                         {archived_badge()}
                                     }
@@ -281,6 +306,91 @@ fn SearchResultsPanel(
             }
             if hits.board {
                 p { class: "search-extra", "Board: {title}" }
+            }
+        }
+    }
+}
+
+/// One card button, shared by the plain columns and the lane grid.
+fn card_button(card: &CardSummary, mut selected: Signal<Option<String>>) -> Element {
+    rsx! {
+        button {
+            class: if card.archived { "card archived" } else { "card" },
+            onclick: {
+                let id = card.id.clone();
+                move |_| selected.set(Some(id.clone()))
+            },
+            "{card.title}"
+            if card.archived {
+                {archived_badge()}
+            }
+        }
+    }
+}
+
+/// The board with swimlanes: a header row, then one row per lane (and "No lane" last when some
+/// card has none). Cells keep the column's card order.
+#[component]
+fn LaneGrid(view: BoardView, show_archived: bool, selected: Signal<Option<String>>) -> Element {
+    // (name, cards, muted) per displayed column; Unsorted is an extra last one.
+    let mut cols: Vec<(String, Vec<CardSummary>, bool)> = view
+        .columns
+        .iter()
+        .map(|c| (c.name.clone(), visible(&c.cards, show_archived), false))
+        .collect();
+    let unsorted = visible(&view.unsorted, show_archived);
+    if !unsorted.is_empty() {
+        cols.push(("Unsorted".to_string(), unsorted, true));
+    }
+    let valid = |card: &CardSummary| {
+        card.lane
+            .as_deref()
+            .is_some_and(|l| view.lanes.iter().any(|x| x.id == l))
+    };
+    let has_unlaned = cols
+        .iter()
+        .any(|(_, cards, _)| cards.iter().any(|c| !valid(c)));
+    // (lane id, name, muted) per row.
+    let mut rows: Vec<(Option<String>, String, bool)> = view
+        .lanes
+        .iter()
+        .map(|l| (Some(l.id.clone()), l.name.clone(), false))
+        .collect();
+    if has_unlaned {
+        rows.push((None, "No lane".to_string(), true));
+    }
+    let in_row = |card: &CardSummary, lane: &Option<String>| match lane {
+        Some(id) => card.lane.as_deref() == Some(id.as_str()),
+        None => !valid(card),
+    };
+    let style = format!("--n: {}", cols.len());
+    rsx! {
+        div { class: "columns laned",
+            div { class: "lane-grid", style,
+                div { class: "lane-corner" }
+                for (name , cards , muted) in cols.iter() {
+                    h2 { class: if *muted { "lane-colhead muted" } else { "lane-colhead" },
+                        "{name}"
+                        span { class: "count", "{cards.len()}" }
+                    }
+                }
+                for (lane , name , muted) in rows.iter() {
+                    div { class: if *muted { "lane-label muted" } else { "lane-label" },
+                        span { class: "lane-name", "{name}" }
+                        span { class: "lane-count",
+                            "{cols.iter().map(|(_, cards, _)| cards.iter().filter(|c| in_row(c, lane)).count()).sum::<usize>()}"
+                        }
+                    }
+                    for (n , (_ , cards , muted)) in cols.iter().enumerate() {
+                        div { class: if *muted { "lane-cell muted" } else { "lane-cell" },
+                            ul { class: "cards",
+                                for card in cards.iter().filter(|c| in_row(c, lane)) {
+                                    li { key: "{n}-{card.id}", {card_button(card, selected)} }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -302,19 +412,7 @@ fn Column(
             }
             ul { class: "cards",
                 for card in cards {
-                    li { key: "{card.id}",
-                        button {
-                            class: if card.archived { "card archived" } else { "card" },
-                            onclick: {
-                                let id = card.id.clone();
-                                move |_| selected.set(Some(id.clone()))
-                            },
-                            "{card.title}"
-                            if card.archived {
-                                {archived_badge()}
-                            }
-                        }
-                    }
+                    li { key: "{card.id}", {card_button(&card, selected)} }
                 }
             }
         }
@@ -359,6 +457,12 @@ fn CardModal(id: String, rev: u64, selected: Signal<Option<String>>) -> Element 
                             span { class: "meta-column",
                                 {icon("columns-3", 12)}
                                 "{card.column}"
+                            }
+                            if let Some(lane) = &card.lane {
+                                span { class: "meta-lane",
+                                    {icon("rows-3", 12)}
+                                    "{lane}"
+                                }
                             }
                             span { class: "card-id", "{card.id}" }
                             if card.archived {
@@ -431,6 +535,11 @@ fn icon(name: &'static str, size: u32) -> Element {
             rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }
             path { d: "M9 3v18" }
             path { d: "M15 3v18" }
+        },
+        "rows-3" => rsx! {
+            rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }
+            path { d: "M21 9H3" }
+            path { d: "M21 15H3" }
         },
         _ => return VNode::empty(),
     };

@@ -416,6 +416,7 @@ fn failed_view(message: String) -> BoardView {
         title: String::new(),
         description: String::new(),
         columns: Vec::new(),
+        lanes: Vec::new(),
         unsorted: Vec::new(),
         archived: Vec::new(),
         diagnostics: vec![Diagnostic::new(Code::E001, ".", None, message)],
@@ -455,6 +456,21 @@ fn column_name(board: &Board, id: &str) -> String {
     }
 }
 
+/// The name of the lane of card `id`; `None` when it has no lane or one the board lacks.
+fn lane_name(board: &Board, id: &str) -> Option<String> {
+    let lane = board
+        .cards
+        .get(id)?
+        .get("lane")
+        .and_then(Result::ok)
+        .filter(|l| !l.is_empty())?;
+    view(board)
+        .lanes
+        .into_iter()
+        .find(|l| l.id == lane)
+        .map(|l| l.name)
+}
+
 /// Loads one card of the board in `dir` with its description rendered to sanitised HTML.
 ///
 /// # Errors
@@ -475,6 +491,7 @@ pub fn load_card(dir: &Path, id: &str) -> Result<CardDetail, String> {
         id: id.to_string(),
         title,
         column,
+        lane: lane_name(&board, id),
         html: render_markdown(&card.body),
         archived: card.is_archived(),
     })
@@ -689,6 +706,45 @@ mod tests {
         .expect("lost");
         assert_eq!(load_card(dir.path(), "a").expect("a").column, "To do");
         assert_eq!(load_card(dir.path(), "lost").expect("l").column, "Unsorted");
+    }
+
+    #[test]
+    fn card_detail_shows_the_lane_name_only_for_a_valid_lane() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(
+            dir.path().join("board.md"),
+            "---\nmarkban: 0.1\ncolumns:\n  - id: todo\n    name: To do\nlanes:\n  - id: ux\n    name: User experience\n---\n",
+        )
+        .expect("board");
+        std::fs::create_dir(dir.path().join("cards")).expect("cards");
+        for (file, fm) in [
+            ("a", "title: A\ncolumn: todo\nlane: ux\n"),
+            ("b", "title: B\ncolumn: todo\nlane: ghost\n"),
+            ("c", "title: C\ncolumn: todo\n"),
+            ("d", "title: D\ncolumn: todo\nlane: ux\narchived: true\n"),
+        ] {
+            std::fs::write(
+                dir.path().join(format!("cards/{file}.md")),
+                format!("---\n{fm}---\n"),
+            )
+            .expect("card");
+        }
+        let lane = |id| load_card(dir.path(), id).expect("card").lane;
+        assert_eq!(lane("a").as_deref(), Some("User experience"));
+        assert_eq!(lane("b"), None);
+        assert_eq!(lane("c"), None);
+        assert_eq!(lane("d").as_deref(), Some("User experience"));
+        let view = load_view(dir.path());
+        assert_eq!(view.lanes.len(), 1);
+        assert_eq!(
+            view.columns[0]
+                .cards
+                .iter()
+                .find(|c| c.id == "b")
+                .expect("b")
+                .lane,
+            None
+        );
     }
 
     #[test]

@@ -53,6 +53,9 @@ pub enum Cmd {
         /// Show only the archived cards.
         #[arg(long, conflicts_with = "column")]
         archived: bool,
+        /// Only cards in this lane (id or name).
+        #[arg(long, value_name = "LANE", conflicts_with = "archived")]
+        lane: Option<String>,
         /// Print the board view as JSON.
         #[arg(long)]
         json: bool,
@@ -79,6 +82,9 @@ pub enum Cmd {
         /// Column id or name (default: the first column).
         #[arg(short, long, value_name = "COL")]
         column: Option<String>,
+        /// Lane id or name (default: no lane).
+        #[arg(short, long, value_name = "LANE")]
+        lane: Option<String>,
         /// Description text, or `-` to read it from stdin.
         #[arg(short, long, value_name = "TEXT")]
         description: Option<String>,
@@ -93,6 +99,12 @@ pub enum Cmd {
         id: String,
         /// Target column id or name (default: stay in the column).
         column: Option<String>,
+        /// Put the card in this lane (id or name); the column and place stay.
+        #[arg(short, long, value_name = "LANE", conflicts_with = "no_lane")]
+        lane: Option<String>,
+        /// Take the card out of its lane.
+        #[arg(long)]
+        no_lane: bool,
         #[command(flatten)]
         position: Position,
     },
@@ -120,6 +132,9 @@ pub enum Cmd {
     /// Add, rename, move or remove columns.
     #[command(subcommand)]
     Col(ColCmd),
+    /// Add, rename, move or remove swimlanes.
+    #[command(subcommand)]
+    Lane(LaneCmd),
     /// Create a board in the target directory (default: the current directory).
     Init {
         title: String,
@@ -265,6 +280,35 @@ pub enum ColCmd {
         column: String,
         /// Move its cards to this column first.
         #[arg(long, value_name = "COL")]
+        move_to: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LaneCmd {
+    /// Add a lane.
+    Add {
+        name: String,
+        #[arg(long)]
+        id: Option<String>,
+        /// Insert before this lane (default: at the end).
+        #[arg(long, value_name = "LANE")]
+        before: Option<String>,
+    },
+    /// Rename a lane (its id stays).
+    Rename { lane: String, name: String },
+    /// Move a lane.
+    Mv {
+        lane: String,
+        /// Insert before this lane (default: at the end).
+        #[arg(long, value_name = "LANE")]
+        before: Option<String>,
+    },
+    /// Remove a lane.
+    Rm {
+        lane: String,
+        /// Move its cards to this lane first (`""` for no lane).
+        #[arg(long, value_name = "LANE")]
         move_to: Option<String>,
     },
 }

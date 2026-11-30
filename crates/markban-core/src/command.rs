@@ -34,6 +34,8 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         column: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        lane: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -49,6 +51,9 @@ pub enum Command {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         column: Option<String>,
+        /// A lane id or name; `""` takes the card out of its lane; absent keeps it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lane: Option<String>,
         #[serde(default, skip_serializing_if = "is_false")]
         top: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +103,29 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         move_to: Option<String>,
     },
+    #[serde(rename = "lane.add")]
+    LaneAdd {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+    },
+    #[serde(rename = "lane.rename")]
+    LaneRename { lane: String, name: String },
+    #[serde(rename = "lane.move")]
+    LaneMove {
+        lane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+    },
+    /// `move_to` may be `""`: the cards then end up without a lane.
+    #[serde(rename = "lane.remove")]
+    LaneRemove {
+        lane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        move_to: Option<String>,
+    },
 }
 
 impl Command {
@@ -126,6 +154,8 @@ pub enum CommandError {
     Invalid(String),
     #[error("unknown column '{name}'; valid columns: {valid}")]
     UnknownColumn { name: String, valid: String },
+    #[error("unknown lane '{name}'; valid lanes: {valid}")]
+    UnknownLane { name: String, valid: String },
     #[error("no card '{0}'; card ids are the file names in cards/ without .md")]
     UnknownCard(String),
     #[error("card '{0}' already exists; leave out `id` to get a free one")]
@@ -156,6 +186,15 @@ pub enum CommandError {
     )]
     ColumnInUse {
         column: String,
+        count: usize,
+        archived: usize,
+    },
+    #[error(
+        "lane '{lane}' still has {count} card(s){}; pass `move_to` with another lane (or \"\" for no lane)",
+        archived_part(.archived)
+    )]
+    LaneInUse {
+        lane: String,
         count: usize,
         archived: usize,
     },
@@ -305,6 +344,7 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
         Command::CardAdd {
             title,
             column,
+            lane,
             description,
             id,
             top,
@@ -316,6 +356,7 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
                 board,
                 title,
                 column.as_deref(),
+                lane.as_deref(),
                 description.as_deref(),
                 id.as_deref(),
                 pos,
@@ -324,12 +365,13 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
         Command::CardMove {
             id,
             column,
+            lane,
             top,
             before,
             after,
         } => {
             let pos = position(*top, before.as_ref(), after.as_ref())?;
-            card_move(board, id, column.as_deref(), pos)?;
+            card_move(board, id, column.as_deref(), lane.as_deref(), pos)?;
             id.clone()
         }
         Command::CardEdit {
@@ -385,6 +427,25 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
         Command::ColumnRemove { column, move_to } => {
             column_remove(board, column, move_to.as_deref())?
         }
+        Command::LaneAdd { name, id, before } => {
+            lane_add(board, name, id.as_deref(), before.as_deref())?
+        }
+        Command::LaneRename { lane, name } => {
+            one_line("lane name", name)?;
+            let lane = resolve_lane(board, lane)?;
+            board.board.rename_lane(&lane, name)?;
+            lane
+        }
+        Command::LaneMove { lane, before } => {
+            let lane = resolve_lane(board, lane)?;
+            let before = before
+                .as_deref()
+                .map(|b| resolve_lane(board, b))
+                .transpose()?;
+            board.board.move_lane(&lane, before.as_deref())?;
+            lane
+        }
+        Command::LaneRemove { lane, move_to } => lane_remove(board, lane, move_to.as_deref())?,
     };
     Ok(Outcome { id })
 }
@@ -458,11 +519,9 @@ fn unique_id(
         .ok_or_else(|| CommandError::Invalid("no free id".into()))
 }
 
-/// `(id, name)` of every usable column, in board order.
-fn columns(board: &Board) -> Vec<(String, String)> {
-    board
-        .board
-        .columns()
+/// `(id, name)` of every usable item (column or lane) in board order.
+fn usable(items: Vec<crate::board::Column>) -> Vec<(String, String)> {
+    items
         .into_iter()
         .filter_map(|c| {
             let id = c.id.filter(|id| is_valid_id(id))?;
@@ -471,29 +530,77 @@ fn columns(board: &Board) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `(id, name)` of every usable column, in board order.
+fn columns(board: &Board) -> Vec<(String, String)> {
+    usable(board.board.columns())
+}
+
+/// `(id, name)` of every usable lane, in board order.
+fn lanes(board: &Board) -> Vec<(String, String)> {
+    usable(board.board.lanes())
+}
+
+/// The id of the item that `wanted` names: an id first, then a name, case-insensitively.
+fn find_named(items: &[(String, String)], wanted: &str) -> Option<String> {
+    let lower = wanted.to_lowercase();
+    items
+        .iter()
+        .find(|(id, _)| id.to_lowercase() == lower)
+        .or_else(|| items.iter().find(|(_, name)| name.to_lowercase() == lower))
+        .map(|(id, _)| id.clone())
+}
+
+fn valid_list(items: &[(String, String)], none: &str) -> String {
+    if items.is_empty() {
+        none.to_string()
+    } else {
+        items
+            .iter()
+            .map(|(id, name)| format!("{id} ({name})"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 fn resolve_column(board: &Board, wanted: &str) -> Result<String, CommandError> {
     let columns = columns(board);
-    let lower = wanted.to_lowercase();
-    let by_id = columns.iter().find(|(id, _)| id.to_lowercase() == lower);
-    let found = by_id.or_else(|| {
-        columns
-            .iter()
-            .find(|(_, name)| name.to_lowercase() == lower)
-    });
-    match found {
-        Some((id, _)) => Ok(id.clone()),
-        None => Err(CommandError::UnknownColumn {
-            name: flat(wanted),
-            valid: if columns.is_empty() {
-                "(none; add one with column.add)".to_string()
-            } else {
-                columns
-                    .iter()
-                    .map(|(id, name)| format!("{id} ({name})"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            },
-        }),
+    find_named(&columns, wanted).ok_or_else(|| CommandError::UnknownColumn {
+        name: flat(wanted),
+        valid: valid_list(&columns, "(none; add one with column.add)"),
+    })
+}
+
+fn resolve_lane(board: &Board, wanted: &str) -> Result<String, CommandError> {
+    let lanes = lanes(board);
+    find_named(&lanes, wanted).ok_or_else(|| CommandError::UnknownLane {
+        name: flat(wanted),
+        valid: valid_list(&lanes, "(none; add one with lane.add)"),
+    })
+}
+
+fn card_lane(card: &CardFile) -> Option<String> {
+    card.get("lane")?.ok().filter(|v| !v.is_empty())
+}
+
+/// Writes `lane` right after `column`, or removes the `lane` line when there is none.
+fn set_lane(card: &mut CardFile, lane: Option<&str>) -> Result<(), CommandError> {
+    match lane {
+        Some(lane) => broken(card)?
+            .set_after("lane", lane, "column")
+            .map_err(|e| CommandError::Invalid(e.to_string())),
+        None => {
+            broken(card)?.remove("lane");
+            Ok(())
+        }
+    }
+}
+
+/// Resolves a `lane` parameter: `""` is "no lane" (`None`), anything else must be a lane.
+fn resolve_lane_param(board: &Board, wanted: &str) -> Result<Option<String>, CommandError> {
+    if wanted.is_empty() {
+        Ok(None)
+    } else {
+        resolve_lane(board, wanted).map(Some)
     }
 }
 
@@ -628,11 +735,16 @@ fn card_add(
     board: &mut Board,
     title: &str,
     column: Option<&str>,
+    lane: Option<&str>,
     description: Option<&str>,
     id: Option<&str>,
     pos: Option<Position>,
 ) -> Result<String, CommandError> {
     one_line("title", title)?;
+    let lane = lane
+        .map(|l| resolve_lane_param(board, l))
+        .transpose()?
+        .flatten();
     let column = match column {
         Some(c) => resolve_column(board, c)?,
         None => columns(board)
@@ -660,6 +772,9 @@ fn card_add(
     let mut card = CardFile::parse(&id, "---\n---\n");
     set(&mut card, "title", title)?;
     set(&mut card, "column", &column)?;
+    if let Some(lane) = &lane {
+        set_lane(&mut card, Some(lane))?;
+    }
     set_order(&mut card, order.as_ref())?;
     card.body = body_of(description.unwrap_or(""), "\n");
     board.cards.insert(id.clone(), card);
@@ -670,6 +785,7 @@ fn card_move(
     board: &mut Board,
     id: &str,
     column: Option<&str>,
+    lane: Option<&str>,
     pos: Option<Position>,
 ) -> Result<(), CommandError> {
     let card = board
@@ -683,10 +799,19 @@ fn card_move(
         return Err(CommandError::CardArchived(flat(id)));
     }
     let current = card_column(card);
-    if column.is_none() && pos.is_none() {
+    if column.is_none() && pos.is_none() && lane.is_none() {
         return Err(CommandError::Invalid(
-            "nothing to do: give `column` and/or one of `top`, `before`, `after`".into(),
+            "nothing to do: give `column`, `lane` and/or one of `top`, `before`, `after`".into(),
         ));
+    }
+    let new_lane = lane.map(|l| resolve_lane_param(board, l)).transpose()?;
+    // Only a lane change: the column and the place in it stay as they are.
+    if column.is_none() && pos.is_none() {
+        let card = board
+            .cards
+            .get_mut(id)
+            .ok_or_else(|| CommandError::UnknownCard(flat(id)))?;
+        return set_lane(card, new_lane.flatten().as_deref());
     }
     let target = match column {
         Some(c) => resolve_column(board, c)?,
@@ -699,6 +824,9 @@ fn card_move(
         .cards
         .get_mut(id)
         .ok_or_else(|| CommandError::UnknownCard(flat(id)))?;
+    if let Some(new_lane) = new_lane {
+        set_lane(card, new_lane.as_deref())?;
+    }
     if current.as_deref() != Some(target.as_str()) {
         set(card, "column", &target)?;
     }
@@ -800,6 +928,79 @@ fn card_edit(
     Ok(())
 }
 
+// ---- lanes ----
+
+fn lane_add(
+    board: &mut Board,
+    name: &str,
+    id: Option<&str>,
+    before: Option<&str>,
+) -> Result<String, CommandError> {
+    one_line("lane name", name)?;
+    let before = before.map(|b| resolve_lane(board, b)).transpose()?;
+    let existing: BTreeSet<String> = board
+        .board
+        .lanes()
+        .into_iter()
+        .filter_map(|c| c.id)
+        .collect();
+    let id = match id {
+        Some(id) if !is_valid_id(id) => {
+            return Err(CommandError::Invalid(format!(
+                "'{}' is not a valid lane id; use lowercase letters, digits and single '-'",
+                flat(id)
+            )));
+        }
+        Some(id) => id.to_string(),
+        None => unique_id(&slug(name), None, |c| existing.contains(c))?,
+    };
+    board.board.add_lane(&id, name, before.as_deref())?;
+    Ok(id)
+}
+
+fn lane_remove(
+    board: &mut Board,
+    lane: &str,
+    move_to: Option<&str>,
+) -> Result<String, CommandError> {
+    let lane = resolve_lane(board, lane)?;
+    // Every card in the lane, archived included: they count for the refusal and move along.
+    let members: Vec<String> = board
+        .cards
+        .iter()
+        .filter(|(_, card)| card_lane(card).as_deref() == Some(lane.as_str()))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let target = move_to.map(|t| resolve_lane_param(board, t)).transpose()?;
+    if !members.is_empty() {
+        let archived = members
+            .iter()
+            .filter(|id| board.cards.get(*id).is_some_and(CardFile::is_archived))
+            .count();
+        let Some(target) = target else {
+            return Err(CommandError::LaneInUse {
+                lane,
+                count: members.len(),
+                archived,
+            });
+        };
+        if target.as_deref() == Some(lane.as_str()) {
+            return Err(CommandError::Invalid(format!(
+                "`move_to` cannot be the lane being removed itself ('{lane}'); pick another lane"
+            )));
+        }
+        for id in members {
+            let card = board
+                .cards
+                .get_mut(&id)
+                .ok_or_else(|| CommandError::UnknownCard(flat(&id)))?;
+            set_lane(card, target.as_deref())?;
+        }
+    }
+    board.board.remove_lane(&lane)?;
+    Ok(lane)
+}
+
 // ---- columns ----
 
 fn column_add(
@@ -881,7 +1082,7 @@ fn column_remove(
                     .ok_or_else(|| CommandError::UnknownCard(flat(&id)))?;
                 set(card, "column", &target)?;
             } else {
-                card_move(board, &id, Some(&target), Some(Position::End))?;
+                card_move(board, &id, Some(&target), None, Some(Position::End))?;
             }
         }
     } else if let Some(target) = move_to {

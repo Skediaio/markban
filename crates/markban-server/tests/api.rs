@@ -341,6 +341,32 @@ fn view_and_card_match_the_core() {
     );
 }
 
+#[test]
+fn lane_commands_run_through_the_api_and_show_in_the_view() {
+    let f = Fixture::new();
+    let r = f.post(
+        "/api/boards/acme/run",
+        Some(&f.anna),
+        r#"[{"cmd":"lane.add","name":"Design"},{"cmd":"card.add","title":"First","lane":"design"},{"cmd":"lane.rename","lane":"design","name":"UX"}]"#,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let v = f.get("/api/boards/acme", Some(&f.anna)).json();
+    assert_eq!(v["lanes"][0]["name"], "UX");
+    assert_eq!(v["columns"][0]["cards"][0]["lane"], "design");
+    let r = f.post(
+        "/api/boards/acme/run",
+        Some(&f.anna),
+        r#"[{"cmd":"lane.remove","lane":"design"}]"#,
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert!(
+        r.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("still has 1 card(s)")
+    );
+}
+
 // ---- search ----
 
 #[test]

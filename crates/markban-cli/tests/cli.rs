@@ -700,3 +700,106 @@ fn search_with_no_terms_is_a_usage_error() {
         assert_eq!(o.stderr.lines().count(), 1, "{args:?}");
     }
 }
+
+#[test]
+fn lane_commands_and_card_flags() {
+    let dir = init_board();
+    assert_eq!(ok(dir.path(), &["lane", "add", "Design"]), "design\n");
+    assert_eq!(
+        ok(dir.path(), &["lane", "add", "Dev Work", "--id", "dev"]),
+        "dev\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["lane", "add", "Ops", "--before", "dev"]),
+        "ops\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["lane", "rename", "ops", "Operations"]),
+        "ops\n"
+    );
+    assert_eq!(ok(dir.path(), &["lane", "mv", "ops"]), "ops\n");
+    assert_eq!(
+        read(dir.path(), "board.md"),
+        "---\nmarkban: 0.1\ntitle: Demo\ncolumns:\n  - id: todo\n    name: Todo\n  - id: doing\n    name: Doing\n  - id: done\n    name: Done\nlanes:\n  - id: design\n    name: Design\n  - id: dev\n    name: Dev Work\n  - id: ops\n    name: Operations\n---\n"
+    );
+
+    assert_eq!(
+        ok(dir.path(), &["add", "One", "--id", "one", "-l", "Design"]),
+        "one\n"
+    );
+    ok(
+        dir.path(),
+        &["add", "Two", "--id", "two", "--lane", "dev", "-c", "doing"],
+    );
+    ok(dir.path(), &["add", "Three", "--id", "three"]);
+    assert_eq!(
+        ok(dir.path(), &["ls"]),
+        "# Demo\n## Todo (todo) 2\none  One  [design]\nthree  Three\n## Doing (doing) 1\ntwo  Two  [dev]\n## Done (done) 0\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["ls", "--lane", "Dev Work"]),
+        "# Demo\n## Todo (todo) 0\n## Doing (doing) 1\ntwo  Two  [dev]\n## Done (done) 0\n"
+    );
+    let bad = mb(dir.path(), &["ls", "--lane", "zz"]);
+    assert_eq!(bad.code, 1);
+    assert_eq!(
+        bad.stderr,
+        "error: unknown lane 'zz'; valid lanes: design, dev, ops\n"
+    );
+
+    // json carries the lanes and the card lane
+    let v: serde_json::Value = serde_json::from_str(&ok(dir.path(), &["ls", "--json"])).unwrap();
+    assert_eq!(v["lanes"][1]["id"], "dev");
+    assert_eq!(v["columns"][0]["cards"][0]["lane"], "design");
+    assert!(v["columns"][0]["cards"][1].get("lane").is_none());
+    let s: serde_json::Value =
+        serde_json::from_str(&ok(dir.path(), &["show", "one", "--json"])).unwrap();
+    assert_eq!(s["lane"], "design");
+    assert!(ok(dir.path(), &["show", "one"]).starts_with("one  One\ncolumn: todo\nlane: design\n"));
+
+    // mv: lane only keeps column and order; --no-lane clears
+    let before = read(dir.path(), "cards/three.md");
+    assert_eq!(ok(dir.path(), &["mv", "three", "-l", "ops"]), "three\n");
+    assert_eq!(
+        read(dir.path(), "cards/three.md"),
+        before.replace("column: todo\n", "column: todo\nlane: ops\n")
+    );
+    ok(dir.path(), &["mv", "three", "--no-lane"]);
+    assert_eq!(read(dir.path(), "cards/three.md"), before);
+    assert_eq!(
+        mb(dir.path(), &["mv", "three", "-l", "x", "--no-lane"]).code,
+        2
+    );
+
+    // rm is refused while used, then moves the cards
+    let refused = mb(dir.path(), &["lane", "rm", "design"]);
+    assert_eq!(refused.code, 1);
+    assert!(
+        refused
+            .stderr
+            .starts_with("error: lane 'design' still has 1 card(s)"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(
+        ok(dir.path(), &["lane", "rm", "design", "--move-to", "ops"]),
+        "design\n"
+    );
+    assert!(read(dir.path(), "cards/one.md").contains("lane: ops\n"));
+    assert_eq!(mb(dir.path(), &["check"]).code, 0);
+}
+
+#[test]
+fn ls_does_not_show_a_lane_that_is_not_a_lane() {
+    let dir = init_board();
+    ok(dir.path(), &["add", "One", "--id", "one"]);
+    let card =
+        read(dir.path(), "cards/one.md").replace("column: todo\n", "column: todo\nlane: ghost\n");
+    std::fs::write(dir.path().join("cards/one.md"), card).unwrap();
+    let o = mb(dir.path(), &["ls"]);
+    assert_eq!(o.code, 0);
+    assert_eq!(
+        o.stdout,
+        "# Demo\n## Todo (todo) 1\none  One\n## Doing (doing) 0\n## Done (done) 0\n! 1 problem(s); run markban check\n"
+    );
+}

@@ -11,6 +11,8 @@ pub struct CardDetail {
     pub id: String,
     pub title: String,
     pub column: String,
+    /// The name of the card's lane; `None` without a valid lane.
+    pub lane: Option<String>,
     pub html: String,
     /// True when the card is archived; the modal marks it.
     pub archived: bool,

@@ -100,6 +100,7 @@ pub fn parse_board(files: Vec<InFile>) -> BoardView {
             title: String::new(),
             description: String::new(),
             columns: Vec::new(),
+            lanes: Vec::new(),
             unsorted: Vec::new(),
             archived: Vec::new(),
             diagnostics: parse_diagnostics,

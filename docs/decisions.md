@@ -4,6 +4,18 @@ Decisions taken, newest first, each with its reason. Open decisions at the botto
 
 ## Taken
 
+### 2026-11-30: Swimlanes are a `lane:` key on the card and a `lanes:` list in `board.md`
+
+Lanes group cards across all columns (per theme, team or urgency). A card's lane is the optional frontmatter
+key `lane: <id>`; `board.md` lists the lanes like the columns (`lanes:` with `id` and `name`, list order is
+display order). Chosen over a section per lane in `board.md` or a directory per lane because format B's core
+property holds: moving a card to another lane touches that one card file. Lanes do not change ordering: `order`
+still sorts a whole column, so positions, anchors and `W002` work as before and a viewer simply groups a
+column's cards by lane. An unknown lane is a warning (`W004`), not an error, and such a card shows under "No
+lane": a 0.1 tool that ignores lanes still sees a valid board, and a removed lane never makes a board invalid
+(`lane.remove` still refuses while cards use it, unless `move_to`). The format version stays 0.1, like for
+`archived`: the keys are optional and older tools preserve them. WIP limits per lane stay out of scope.
+
 ### 2026-11-30: Releases follow SemVer, one version, a minor per finished milestone
 
 The software has one version for all crates (the workspace version), released as the tag `vX.Y.Z` on `main`.
