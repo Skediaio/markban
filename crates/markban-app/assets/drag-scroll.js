@@ -1,5 +1,6 @@
-// Drag the board sideways with the mouse, like Trello. On release the board eases to the
-// nearest column edge, taking the throw into account.
+// Drag the board with the mouse, like Trello: sideways, and on a board with lanes (which scrolls
+// in its own area) also up and down. On release the board eases to the nearest column edge,
+// taking the throw into account.
 // Touch keeps native scrolling. A drag that moved does not open the card it started on.
 (() => {
   const THRESHOLD = 5;
@@ -17,13 +18,24 @@
     const columns = e.target.closest && e.target.closest(".columns");
     if (!columns) return;
     stopGlide();
-    drag = { columns, x: e.clientX, left: columns.scrollLeft, moved: false, v: 0, lastX: e.clientX, lastT: e.timeStamp };
+    drag = {
+      columns,
+      x: e.clientX,
+      y: e.clientY,
+      left: columns.scrollLeft,
+      top: columns.scrollTop,
+      moved: false,
+      v: 0,
+      lastX: e.clientX,
+      lastT: e.timeStamp,
+    };
   });
 
   document.addEventListener("pointermove", (e) => {
     if (!drag) return;
     const dx = e.clientX - drag.x;
-    if (!drag.moved && Math.abs(dx) < THRESHOLD) return;
+    const dy = e.clientY - drag.y;
+    if (!drag.moved && Math.abs(dx) < THRESHOLD && Math.abs(dy) < THRESHOLD) return;
     if (!drag.moved) {
       drag.moved = true;
       drag.columns.classList.add("dragging");
@@ -34,6 +46,8 @@
     drag.lastX = e.clientX;
     drag.lastT = e.timeStamp;
     drag.columns.scrollLeft = drag.left - dx;
+    // Only a container that scrolls vertically itself (a laned board) moves up and down.
+    drag.columns.scrollTop = drag.top - dy;
   });
 
   const end = (e) => {
@@ -54,10 +68,13 @@
     const from = columns.scrollLeft;
     const projected = from + v * THROW;
     const base = columns.getBoundingClientRect().left - from;
+    // On a laned board the sticky lane labels cover the left; a column edge lands just right of them.
+    const corner = columns.querySelector(".lane-corner");
+    const covered = corner ? corner.getBoundingClientRect().width + 16 : 0;
     let to = from;
     let best = Infinity;
-    for (const col of columns.querySelectorAll(".column")) {
-      const edge = col.getBoundingClientRect().left - base;
+    for (const col of columns.querySelectorAll(".column, .lane-colhead")) {
+      const edge = col.getBoundingClientRect().left - base - covered;
       if (Math.abs(edge - projected) < best) {
         best = Math.abs(edge - projected);
         to = edge;

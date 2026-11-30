@@ -384,7 +384,12 @@ p.error { margin-top: 0; }
   overflow: hidden;
 }
 .app:has(.columns.laned) > * { flex: 0 0 auto; }
+/* The board runs to the right and bottom edges of the window, so its scrollbars sit on those edges;
+   the space the page padding gave moves inside the board. */
+.app:has(.columns.laned) { padding-right: 0; padding-bottom: 0; }
+.app:has(.columns.laned) > :not(.columns) { margin-right: 32px; }
 .app:has(.columns.laned) > .columns.laned { flex: 1 1 auto; min-height: 0; }
+.columns.laned .lane-grid { padding: 0 32px 32px 0; }
 .columns.laned {
   overflow: auto;
   padding-bottom: 0;
@@ -393,7 +398,9 @@ p.error { margin-top: 0; }
 }
 /* The lane name follows while scrolling through a tall lane, just under the column headers. */
 .lane-head { position: sticky; top: 44px; display: flex; flex-direction: column; }
-.lane-corner { position: sticky; top: 0; left: 0; z-index: 4; background: var(--bg); }
+/* The corner masks the lane labels and column headers that scroll under it, so it must fill the
+   header row (an empty grid item would otherwise be 0 px high). */
+.lane-corner { position: sticky; top: 0; left: 0; z-index: 4; align-self: stretch; background: var(--bg); box-shadow: 16px 0 0 var(--bg); }
 .lane-colhead {
   display: flex;
   justify-content: space-between;
@@ -481,6 +488,8 @@ p.error { margin-top: 0; }
 @media (max-width: 600px) {
   .lane-grid { --label-w: 120px; }
   .columns.laned { scroll-snap-type: none; }
+  .app:has(.columns.laned) > :not(.columns) { margin-right: 12px; }
+  .columns.laned .lane-grid { padding: 0 12px 12px 0; }
   .app { padding: 12px; }
   .columns { scroll-snap-type: x mandatory; }
   .column { flex-basis: 85vw; }

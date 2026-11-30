@@ -6,6 +6,11 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Fixed
+
+- Viewer: a board with lanes can be dragged up and down as well as sideways; its scrollbars sit on the window
+  edges; the corner above the lane labels masks them, so a label no longer slides over the column headers.
+
 ## [0.7.0] - 2026-11-30
 
 ### Added
