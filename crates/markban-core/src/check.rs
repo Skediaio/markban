@@ -1,8 +1,9 @@
 //! `check`: validates a board against spec section 6.
 
-use crate::board::{Board, CardFile};
+use crate::board::{Board, CardFile, LANE_COLORS};
 use crate::diagnostic::{Code, Diagnostic};
 use crate::frontmatter::ValueError;
+use crate::frontmatter::line_number;
 use crate::id::{MAX_ID_LEN, is_valid_id};
 use crate::order::Decimal;
 use std::collections::{BTreeMap, BTreeSet};
@@ -152,6 +153,19 @@ fn check_items(
                 format!("{kind} id '{id}' is used twice; ids must be unique"),
             ),
             Some(id) => ids.push(id.to_string()),
+        }
+        if let (Some(color), Some(at)) = (&column.color, column.color_at)
+            && kind == "lane"
+            && !LANE_COLORS.contains(&color.as_str())
+        {
+            push(
+                Code::W005,
+                Some(line_number(at)),
+                format!(
+                    "lane color '{color}' is not a named colour; use {}; the lane takes its positional colour",
+                    LANE_COLORS.join(", ")
+                ),
+            );
         }
         if column.name.as_deref().is_none_or(str::is_empty)
             && !column.errors.iter().any(|(k, _)| *k == "name")

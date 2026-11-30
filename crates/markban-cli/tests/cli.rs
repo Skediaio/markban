@@ -803,3 +803,29 @@ fn ls_does_not_show_a_lane_that_is_not_a_lane() {
         "# Demo\n## Todo (todo) 1\none  One\n## Doing (doing) 0\n## Done (done) 0\n! 1 problem(s); run markban check\n"
     );
 }
+
+#[test]
+fn lane_color_commands() {
+    let dir = init_board();
+    assert_eq!(
+        ok(dir.path(), &["lane", "add", "Design", "--color", "red"]),
+        "design\n"
+    );
+    assert_eq!(ok(dir.path(), &["lane", "add", "Dev"]), "dev\n");
+    assert_eq!(ok(dir.path(), &["lane", "color", "dev", "teal"]), "dev\n");
+    let board = read(dir.path(), "board.md");
+    assert!(board.ends_with("lanes:\n  - id: design\n    name: Design\n    color: red\n  - id: dev\n    name: Dev\n    color: teal\n---\n"), "{board}");
+    let v: serde_json::Value = serde_json::from_str(&ok(dir.path(), &["ls", "--json"])).unwrap();
+    assert_eq!(v["lanes"][0]["color"], "red");
+    assert_eq!(v["lanes"][1]["color"], "teal");
+    ok(dir.path(), &["lane", "color", "dev", ""]);
+    let v: serde_json::Value = serde_json::from_str(&ok(dir.path(), &["ls", "--json"])).unwrap();
+    assert_eq!(v["lanes"][1]["color"], "violet");
+    let bad = mb(dir.path(), &["lane", "color", "dev", "pink"]);
+    assert_eq!(bad.code, 1);
+    assert!(
+        bad.stderr.starts_with("error: 'pink' is not a lane color"),
+        "{}",
+        bad.stderr
+    );
+}

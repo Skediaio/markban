@@ -14,6 +14,9 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
   the commands `lane.add`, `lane.rename`, `lane.move`, `lane.remove` and a `lane` parameter on `card.add` and
   `card.move`, warning `W004` for an unknown card lane, and in the CLI `markban lane add|rename|mv|rm`,
   `add -l`, `mv -l` / `--no-lane` and `ls --lane`. Example: `examples/lanes-board`.
+- Lane colours: optional `color` per lane (blue, violet, amber, green, red, teal, slate; default by position),
+  warning `W005` for another value, `lane.color`, `lane.add` with `color`, `markban lane color` and
+  `lane add --color`. The viewer tints each lane row.
 
 ## [0.3.0] - 2026-11-30
 

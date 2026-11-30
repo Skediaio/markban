@@ -48,8 +48,8 @@ fn boards() -> &'static Vec<Board> {
 
 fn pool() -> Vec<String> {
     let mut words: Vec<String> = [
-        "", " ", "a", "Done", "TODO", "-", "---", "a: b", "#", "\"", "\\", "日本", "x\ny", "\r",
-        "1e3",
+        "", " ", "a", "blue", "slate", "Done", "TODO", "-", "---", "a: b", "#", "\"", "\\", "日本",
+        "x\ny", "\r", "1e3",
     ]
     .iter()
     .map(|s| (*s).to_string())
@@ -140,7 +140,13 @@ fn command() -> impl Strategy<Value = Command> {
         (text(), text()).prop_map(|(column, name)| Command::ColumnRename { column, name }),
         (text(), opt()).prop_map(|(column, before)| Command::ColumnMove { column, before }),
         (text(), opt()).prop_map(|(column, move_to)| Command::ColumnRemove { column, move_to }),
-        (text(), opt(), opt()).prop_map(|(name, id, before)| Command::LaneAdd { name, id, before }),
+        (text(), opt(), opt(), opt()).prop_map(|(name, id, color, before)| Command::LaneAdd {
+            name,
+            id,
+            color,
+            before
+        }),
+        (text(), text()).prop_map(|(lane, color)| Command::LaneColor { lane, color }),
         (text(), text()).prop_map(|(lane, name)| Command::LaneRename { lane, name }),
         (text(), opt()).prop_map(|(lane, before)| Command::LaneMove { lane, before }),
         (text(), opt()).prop_map(|(lane, move_to)| Command::LaneRemove { lane, move_to }),

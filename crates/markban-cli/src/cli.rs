@@ -291,12 +291,17 @@ pub enum LaneCmd {
         name: String,
         #[arg(long)]
         id: Option<String>,
+        /// Colour: blue, violet, amber, green, red, teal or slate (default: by position).
+        #[arg(long, value_name = "COLOR")]
+        color: Option<String>,
         /// Insert before this lane (default: at the end).
         #[arg(long, value_name = "LANE")]
         before: Option<String>,
     },
     /// Rename a lane (its id stays).
     Rename { lane: String, name: String },
+    /// Set a lane's colour; `""` goes back to the colour of its position.
+    Color { lane: String, color: String },
     /// Move a lane.
     Mv {
         lane: String,

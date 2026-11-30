@@ -471,7 +471,18 @@ fn column_command(col: ColCmd) -> Command {
 
 fn lane_command(lane: LaneCmd) -> Command {
     match lane {
-        LaneCmd::Add { name, id, before } => Command::LaneAdd { name, id, before },
+        LaneCmd::Add {
+            name,
+            id,
+            color,
+            before,
+        } => Command::LaneAdd {
+            name,
+            id,
+            color,
+            before,
+        },
+        LaneCmd::Color { lane, color } => Command::LaneColor { lane, color },
         LaneCmd::Rename { lane, name } => Command::LaneRename { lane, name },
         LaneCmd::Mv { lane, before } => Command::LaneMove { lane, before },
         LaneCmd::Rm { lane, move_to } => Command::LaneRemove { lane, move_to },

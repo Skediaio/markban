@@ -232,8 +232,8 @@ fn visible(cards: &[CardSummary], show_archived: bool) -> Vec<CardSummary> {
         .collect()
 }
 
-/// The lane name of the card `id` when it has a valid lane, looked up in the view's summaries.
-fn hit_lane_name(view: &BoardView, id: &str) -> Option<String> {
+/// The `(name, color)` of the lane of the card `id` when it has a valid lane, looked up in the view's summaries.
+fn hit_lane(view: &BoardView, id: &str) -> Option<(String, String)> {
     let lane = view
         .columns
         .iter()
@@ -246,7 +246,7 @@ fn hit_lane_name(view: &BoardView, id: &str) -> Option<String> {
     view.lanes
         .iter()
         .find(|l| l.id == lane)
-        .map(|l| l.name.clone())
+        .map(|l| (l.name.clone(), l.color.clone()))
 }
 
 /// The displayed column name of a card hit: its column id resolved through the view, or
@@ -286,8 +286,8 @@ fn SearchResultsPanel(
                                 span { class: "hit-meta",
                                     span { class: "card-id", "{hit.id}" }
                                     span { class: "hit-column", "{hit_column_name(&view, hit.column.as_deref())}" }
-                                    if let Some(lane) = hit_lane_name(&view, &hit.id) {
-                                        span { class: "hit-column hit-lane",
+                                    if let Some((lane, color)) = hit_lane(&view, &hit.id) {
+                                        span { class: "hit-column hit-lane lane-c-{color}",
                                             {icon("rows-3", 12)}
                                             "{lane}"
                                         }
@@ -350,20 +350,28 @@ fn LaneGrid(view: BoardView, show_archived: bool, selected: Signal<Option<String
     let has_unlaned = cols
         .iter()
         .any(|(_, cards, _)| cards.iter().any(|c| !valid(c)));
-    // (lane id, name, muted) per row.
-    let mut rows: Vec<(Option<String>, String, bool)> = view
+    // (lane id, name, colour class) per row.
+    let mut rows: Vec<(Option<String>, String, String)> = view
         .lanes
         .iter()
-        .map(|l| (Some(l.id.clone()), l.name.clone(), false))
+        .map(|l| {
+            (
+                Some(l.id.clone()),
+                l.name.clone(),
+                format!("lane-c-{}", l.color),
+            )
+        })
         .collect();
     if has_unlaned {
-        rows.push((None, "No lane".to_string(), true));
+        rows.push((None, "No lane".to_string(), "lane-nolane".to_string()));
     }
     let in_row = |card: &CardSummary, lane: &Option<String>| match lane {
         Some(id) => card.lane.as_deref() == Some(id.as_str()),
         None => !valid(card),
     };
     let style = format!("--n: {}", cols.len());
+    // Viewer state only: the ids of the collapsed lanes ("" is the "No lane" row).
+    let mut collapsed = use_signal(Vec::<String>::new);
     rsx! {
         div { class: "columns laned",
             div { class: "lane-grid", style,
@@ -374,18 +382,57 @@ fn LaneGrid(view: BoardView, show_archived: bool, selected: Signal<Option<String
                         span { class: "count", "{cards.len()}" }
                     }
                 }
-                for (lane , name , muted) in rows.iter() {
-                    div { class: if *muted { "lane-label muted" } else { "lane-label" },
-                        span { class: "lane-name", "{name}" }
-                        span { class: "lane-count",
-                            "{cols.iter().map(|(_, cards, _)| cards.iter().filter(|c| in_row(c, lane)).count()).sum::<usize>()}"
-                        }
-                    }
-                    for (n , (_ , cards , muted)) in cols.iter().enumerate() {
-                        div { class: if *muted { "lane-cell muted" } else { "lane-cell" },
-                            ul { class: "cards",
-                                for card in cards.iter().filter(|c| in_row(c, lane)) {
-                                    li { key: "{n}-{card.id}", {card_button(card, selected)} }
+                for (lane , name , tone) in rows.iter() {
+                    {
+                        let key = lane.clone().unwrap_or_default();
+                        let closed = collapsed.read().contains(&key);
+                        let total: usize = cols
+                            .iter()
+                            .map(|(_, cards, _)| cards.iter().filter(|c| in_row(c, lane)).count())
+                            .sum();
+                        rsx! {
+                            button {
+                                class: if closed { "lane-label closed {tone}" } else { "lane-label {tone}" },
+                                "aria-expanded": "{!closed}",
+                                onclick: {
+                                    let key = key.clone();
+                                    move |_| {
+                                        let mut list = collapsed.write();
+                                        if let Some(at) = list.iter().position(|k| *k == key) {
+                                            list.remove(at);
+                                        } else {
+                                            list.push(key.clone());
+                                        }
+                                    }
+                                },
+                                span { class: "lane-title",
+                                    {icon(if closed { "chevron-right" } else { "chevron-down" }, 16)}
+                                    span { class: "lane-name", "{name}" }
+                                }
+                                span { class: "lane-count", "{total}" }
+                            }
+                            for (n , (_ , cards , muted)) in cols.iter().enumerate() {
+                                {
+                                    let here: Vec<&CardSummary> = cards
+                                        .iter()
+                                        .filter(|c| in_row(c, lane))
+                                        .collect();
+                                    let base = if *muted { "lane-cell muted" } else { "lane-cell {tone}" };
+                                    rsx! {
+                                        div { class: if closed { "{base} closed" } else { "{base}" },
+                                            if closed {
+                                                if !here.is_empty() {
+                                                    span { class: "count", "{here.len()}" }
+                                                }
+                                            } else {
+                                                ul { class: "cards",
+                                                    for card in here {
+                                                        li { key: "{n}-{card.id}", {card_button(card, selected)} }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -459,7 +506,7 @@ fn CardModal(id: String, rev: u64, selected: Signal<Option<String>>) -> Element 
                                 "{card.column}"
                             }
                             if let Some(lane) = &card.lane {
-                                span { class: "meta-lane",
+                                span { class: "meta-lane lane-c-{card.lane_color.as_deref().unwrap_or(\"slate\")}",
                                     {icon("rows-3", 12)}
                                     "{lane}"
                                 }
@@ -535,6 +582,12 @@ fn icon(name: &'static str, size: u32) -> Element {
             rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }
             path { d: "M9 3v18" }
             path { d: "M15 3v18" }
+        },
+        "chevron-down" => rsx! {
+            path { d: "m6 9 6 6 6-6" }
+        },
+        "chevron-right" => rsx! {
+            path { d: "m9 18 6-6-6-6" }
         },
         "rows-3" => rsx! {
             rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }

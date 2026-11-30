@@ -60,6 +60,7 @@ markban unarchive <id>          # back in its old column and place
 markban col add "Name" [--before <column>] | col rename <column> "Name" | col mv <column> [--before <column>]
 markban col rm <column> [--move-to <column>]
 markban lane add "Name" [--before <lane>] | lane rename <lane> "Name" | lane mv <lane> [--before <lane>]
+markban lane color <lane> <color|"">   # blue violet amber green red teal slate; lane add --color X
 markban lane rm <lane> [--move-to <lane>]
 markban ls [<column>] [--lane <lane>]   # a card in a lane ends with [<lane id>]
 markban search <term> [<term>…]     # find cards by content; all terms must match, archived included
@@ -87,7 +88,7 @@ EOF
 
 Command names: `card.add`, `card.move`, `card.edit`, `card.remove`, `card.archive`, `card.unarchive`,
 `column.add`, `column.rename`, `column.move`, `column.remove`, `lane.add`, `lane.rename`, `lane.move`,
-`lane.remove` (`card.add` and `card.move` take `lane`; `""` clears it). On an error the output names the failing line;
+`lane.remove`, `lane.color` (`card.add` and `card.move` take `lane`; `""` clears it). On an error the output names the failing line;
 nothing was changed.
 
 ## 5. Exit codes

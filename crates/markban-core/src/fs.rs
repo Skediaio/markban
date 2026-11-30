@@ -466,7 +466,10 @@ fn board_placement(before: &Board, after: &Board) -> BoardAt {
             for lane in added_lanes {
                 let Some(id) = lane.id else { continue };
                 let name = lane.name.unwrap_or_else(|| id.clone());
-                if union.add_lane(&id, &name, None).is_err() {
+                if union
+                    .add_lane_with_color(&id, &name, lane.color.as_deref(), None)
+                    .is_err()
+                {
                     return BoardAt::Last;
                 }
             }

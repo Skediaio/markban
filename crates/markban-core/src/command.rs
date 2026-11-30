@@ -3,7 +3,7 @@
 //! A command changes only the lines it must. After each command the result is checked; a
 //! command that would introduce an error diagnostic is refused and the board is left untouched.
 
-use crate::board::{Board, BoardError, BoardFile, CardFile};
+use crate::board::{Board, BoardError, BoardFile, CardFile, LANE_COLORS};
 use crate::check::{SUPPORTED_VERSION, check};
 use crate::diagnostic::{Diagnostic, Severity};
 use crate::id::{MAX_ID_LEN, is_valid_id, slug};
@@ -109,10 +109,15 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<String>,
     },
     #[serde(rename = "lane.rename")]
     LaneRename { lane: String, name: String },
+    /// `color` is a named colour, or `""` to remove the key.
+    #[serde(rename = "lane.color")]
+    LaneColor { lane: String, color: String },
     #[serde(rename = "lane.move")]
     LaneMove {
         lane: String,
@@ -427,8 +432,23 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
         Command::ColumnRemove { column, move_to } => {
             column_remove(board, column, move_to.as_deref())?
         }
-        Command::LaneAdd { name, id, before } => {
-            lane_add(board, name, id.as_deref(), before.as_deref())?
+        Command::LaneAdd {
+            name,
+            id,
+            color,
+            before,
+        } => lane_add(
+            board,
+            name,
+            id.as_deref(),
+            color.as_deref(),
+            before.as_deref(),
+        )?,
+        Command::LaneColor { lane, color } => {
+            let lane = resolve_lane(board, lane)?;
+            let color = lane_color_param(color)?;
+            board.board.set_lane_color(&lane, color)?;
+            lane
         }
         Command::LaneRename { lane, name } => {
             one_line("lane name", name)?;
@@ -930,13 +950,30 @@ fn card_edit(
 
 // ---- lanes ----
 
+/// A `color` parameter: a named colour, or `""` (`None`) to remove the key.
+fn lane_color_param(color: &str) -> Result<Option<&str>, CommandError> {
+    if color.is_empty() {
+        Ok(None)
+    } else if LANE_COLORS.contains(&color) {
+        Ok(Some(color))
+    } else {
+        Err(CommandError::Invalid(format!(
+            "'{}' is not a lane color; use {} (or \"\" to remove it)",
+            flat(color),
+            LANE_COLORS.join(", ")
+        )))
+    }
+}
+
 fn lane_add(
     board: &mut Board,
     name: &str,
     id: Option<&str>,
+    color: Option<&str>,
     before: Option<&str>,
 ) -> Result<String, CommandError> {
     one_line("lane name", name)?;
+    let color = color.map(lane_color_param).transpose()?.flatten();
     let before = before.map(|b| resolve_lane(board, b)).transpose()?;
     let existing: BTreeSet<String> = board
         .board
@@ -954,7 +991,9 @@ fn lane_add(
         Some(id) => id.to_string(),
         None => unique_id(&slug(name), None, |c| existing.contains(c))?,
     };
-    board.board.add_lane(&id, name, before.as_deref())?;
+    board
+        .board
+        .add_lane_with_color(&id, name, color, before.as_deref())?;
     Ok(id)
 }
 

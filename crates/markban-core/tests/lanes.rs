@@ -51,6 +51,8 @@ fn every_lane_command_parses_from_json() {
     for line in [
         r#"{"cmd":"lane.add","name":"N","id":"n","before":"A"}"#,
         r#"{"cmd":"lane.rename","lane":"A","name":"N"}"#,
+        r#"{"cmd":"lane.color","lane":"A","color":"red"}"#,
+        r#"{"cmd":"lane.add","name":"N","color":"red"}"#,
         r#"{"cmd":"lane.move","lane":"A","before":"B"}"#,
         r#"{"cmd":"lane.remove","lane":"A","move_to":"B"}"#,
         r#"{"cmd":"card.add","title":"T","lane":"A"}"#,
@@ -153,7 +155,7 @@ fn view_lists_lanes_and_only_valid_card_lanes() {
     assert_eq!(cards[2].lane, None);
     let json = serde_json::to_string(&v).unwrap();
     assert!(
-        json.contains(r#""lanes":[{"id":"dev","name":"Dev"}]"#),
+        json.contains(r#""lanes":[{"id":"dev","name":"Dev","color":"blue"}]"#),
         "{json}"
     );
     assert_eq!(json.matches(r#""lane":"#).count(), 1, "{json}");
@@ -552,4 +554,133 @@ fn board_md_is_split_when_a_batch_adds_and_removes_lanes() {
     assert_eq!(paths, ["board.md", "cards/a.md", "board.md"]);
     let (_, diags) = fs::load(dir.path()).unwrap();
     assert!(diags.is_empty(), "{diags:?}");
+}
+
+// ---- colours ----
+
+#[test]
+fn view_resolves_lane_colors_by_position_unless_valid_own() {
+    let b = parse(
+        "lanes:\n  - id: a\n    name: A\n  - id: b\n    name: B\n    color: red\n  - id: c\n    name: C\n    color: pink\n  - id: d\n    name: D\n",
+        &[],
+    );
+    let colors: Vec<_> = view(&b).lanes.into_iter().map(|l| l.color).collect();
+    assert_eq!(colors, ["blue", "red", "amber", "green"]);
+}
+
+#[test]
+fn positional_colors_wrap_after_seven() {
+    let mut tail = String::from("lanes:\n");
+    for i in 0..9 {
+        tail.push_str(&format!("  - id: l{i}\n    name: L{i}\n"));
+    }
+    let colors: Vec<_> = view(&parse(&tail, &[]))
+        .lanes
+        .into_iter()
+        .map(|l| l.color)
+        .collect();
+    assert_eq!(colors[7], "blue");
+    assert_eq!(colors[8], "violet");
+}
+
+#[test]
+fn unknown_lane_color_is_w005_at_its_line() {
+    let diags = check(&parse(
+        "lanes:\n  - id: a\n    name: A\n    color: pink\n",
+        &[],
+    ));
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    assert_eq!(diags[0].code, Code::W005);
+    assert_eq!(diags[0].severity, Severity::Warning);
+    assert_eq!(diags[0].line, Some(10));
+    let ok = check(&parse(
+        "lanes:\n  - id: a\n    name: A\n    color: teal\n",
+        &[],
+    ));
+    assert!(ok.is_empty(), "{ok:?}");
+}
+
+#[test]
+fn lane_add_with_color_and_lane_color_touch_only_the_color_line() {
+    let dir = temp_board();
+    run_one(
+        dir.path(),
+        r#"{"cmd":"lane.add","name":"Design","color":"green"}"#,
+    );
+    run_one(dir.path(), r#"{"cmd":"lane.add","name":"Dev"}"#);
+    let board = read(dir.path(), "board.md");
+    assert!(
+        board.contains(
+            "  - id: design\n    name: Design\n    color: green\n  - id: dev\n    name: Dev\n---"
+        ),
+        "{board}"
+    );
+    run_one(
+        dir.path(),
+        r#"{"cmd":"lane.color","lane":"dev","color":"amber"}"#,
+    );
+    let with = read(dir.path(), "board.md");
+    assert_eq!(
+        with,
+        board.replace("    name: Dev\n", "    name: Dev\n    color: amber\n")
+    );
+    run_one(
+        dir.path(),
+        r#"{"cmd":"lane.color","lane":"Dev","color":"slate"}"#,
+    );
+    assert_eq!(read(dir.path(), "board.md"), with.replace("amber", "slate"));
+    run_one(
+        dir.path(),
+        r#"{"cmd":"lane.color","lane":"dev","color":""}"#,
+    );
+    assert_eq!(read(dir.path(), "board.md"), board);
+    // removing a colour that is not there is fine
+    run_one(
+        dir.path(),
+        r#"{"cmd":"lane.color","lane":"dev","color":""}"#,
+    );
+}
+
+#[test]
+fn lane_color_refusals() {
+    let dir = laned_board();
+    let e = run_err(
+        dir.path(),
+        r#"{"cmd":"lane.color","lane":"design","color":"pink"}"#,
+    );
+    assert!(
+        e.contains("'pink' is not a lane color; use blue, violet"),
+        "{e}"
+    );
+    let e = run_err(
+        dir.path(),
+        r#"{"cmd":"lane.add","name":"X","color":"pink"}"#,
+    );
+    assert!(e.contains("not a lane color"), "{e}");
+    let e = run_err(
+        dir.path(),
+        r#"{"cmd":"lane.color","lane":"zz","color":"red"}"#,
+    );
+    assert!(e.contains("unknown lane 'zz'"), "{e}");
+}
+
+#[test]
+fn color_survives_rename_and_move() {
+    let dir = laned_board();
+    run_one(
+        dir.path(),
+        r#"{"cmd":"lane.color","lane":"design","color":"red"}"#,
+    );
+    run_one(
+        dir.path(),
+        r#"{"cmd":"lane.rename","lane":"design","name":"UX"}"#,
+    );
+    run_one(dir.path(), r#"{"cmd":"lane.move","lane":"design"}"#);
+    let (b, diags) = fs::load(dir.path()).unwrap();
+    assert!(diags.is_empty(), "{diags:?}");
+    let lanes = view(&b.unwrap()).lanes;
+    assert_eq!(
+        (lanes[1].id.as_str(), lanes[1].color.as_str()),
+        ("design", "red")
+    );
 }

@@ -14,6 +14,9 @@ const ITEM_KEY_INDENT: usize = 4;
 const COLUMNS: &str = "columns";
 const LANES: &str = "lanes";
 
+/// The named lane colours, in the order lanes take them by position.
+pub const LANE_COLORS: [&str; 7] = ["blue", "violet", "amber", "green", "red", "teal", "slate"];
+
 /// A column mutation was refused.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BoardError {
@@ -36,6 +39,10 @@ pub enum BoardError {
 pub struct Column {
     pub id: Option<String>,
     pub name: Option<String>,
+    /// The item's `color` value (lanes), `None` when absent or empty.
+    pub color: Option<String>,
+    /// Index of the `color` line in the frontmatter lines.
+    pub color_at: Option<usize>,
     /// Value errors (key, error) found in `id` or `name`.
     pub errors: Vec<(&'static str, ValueError)>,
     /// Index of the item's first line in the frontmatter lines.
@@ -234,11 +241,78 @@ impl BoardFile {
         name: &str,
         before: Option<&str>,
     ) -> Result<(), BoardError> {
+        self.add_lane_with_color(id, name, None, before)
+    }
+
+    /// [`BoardFile::add_lane`] with an optional `color` line after the name.
+    ///
+    /// # Errors
+    /// As [`BoardFile::add_lane`].
+    pub fn add_lane_with_color(
+        &mut self,
+        id: &str,
+        name: &str,
+        color: Option<&str>,
+        before: Option<&str>,
+    ) -> Result<(), BoardError> {
+        if color.is_some_and(|c| c.contains(['\n', '\r'])) {
+            return Err(ValueError::Newline.into());
+        }
         if self.block(LANES).is_none() {
             let eol = self.frontmatter.dominant_eol();
             self.frontmatter.lines_mut().push(format!("{LANES}:{eol}"));
         }
-        self.add_item(LANES, id, name, before)
+        self.add_item(LANES, id, name, before)?;
+        if let Some(color) = color {
+            self.set_lane_color(id, Some(color))?;
+        }
+        Ok(())
+    }
+
+    /// Sets the `color` line of a lane (after `name`, or in place), or removes it with `None`.
+    ///
+    /// # Errors
+    /// Unknown lane, or a value with a line break.
+    pub fn set_lane_color(&mut self, id: &str, color: Option<&str>) -> Result<(), BoardError> {
+        if color.is_some_and(|c| c.contains(['\n', '\r'])) {
+            return Err(ValueError::Newline.into());
+        }
+        let lane = self.find_item(LANES, id)?;
+        let eol = self.frontmatter.dominant_eol();
+        let lines = self.frontmatter.lines_mut();
+        match (lane.color_at, color) {
+            (Some(i), Some(color)) => {
+                if let Some(slot) = lines.get_mut(i) {
+                    *slot = rewrite_line(slot, ITEM_KEY_INDENT, "color", color);
+                }
+            }
+            (Some(i), None) => {
+                if i < lines.len() {
+                    lines.remove(i);
+                }
+            }
+            (None, Some(color)) => {
+                let name_at = (lane.start..lane.end).find(|&i| {
+                    lines.get(i).is_some_and(|l| {
+                        matches!(item_key(strip_eol(l), i == lane.start), Some(("name", _)))
+                    })
+                });
+                let last = (lane.start..lane.end)
+                    .rev()
+                    .find(|&i| {
+                        lines
+                            .get(i)
+                            .is_some_and(|l| !strip_eol(l).trim().is_empty())
+                    })
+                    .unwrap_or(lane.start);
+                let at = name_at.unwrap_or(last) + 1;
+                let line =
+                    rewrite_line(&format!("    color:{eol}"), ITEM_KEY_INDENT, "color", color);
+                lines.insert(at.min(lines.len()), line);
+            }
+            (None, None) => {}
+        }
+        Ok(())
     }
 
     fn add_item(
@@ -362,6 +436,8 @@ fn parse_item(lines: &[String], start: usize, end: usize) -> Column {
     let mut column = Column {
         id: None,
         name: None,
+        color: None,
+        color_at: None,
         errors: Vec::new(),
         start,
         end,
@@ -377,6 +453,13 @@ fn parse_item(lines: &[String], start: usize, end: usize) -> Column {
                 Ok(v) => column.name = Some(v),
                 Err(e) => column.errors.push(("name", e)),
             },
+            Some(("color", rest)) if column.color_at.is_none() => {
+                column.color_at = Some(i);
+                match parse_value(rest) {
+                    Ok(v) => column.color = Some(v).filter(|v| !v.is_empty()),
+                    Err(e) => column.errors.push(("color", e)),
+                }
+            }
             _ => {}
         }
     }

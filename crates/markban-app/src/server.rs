@@ -456,8 +456,8 @@ fn column_name(board: &Board, id: &str) -> String {
     }
 }
 
-/// The name of the lane of card `id`; `None` when it has no lane or one the board lacks.
-fn lane_name(board: &Board, id: &str) -> Option<String> {
+/// The `(name, color)` of the lane of card `id`; `None` when it has no lane or one the board lacks.
+fn lane_of(board: &Board, id: &str) -> Option<(String, String)> {
     let lane = board
         .cards
         .get(id)?
@@ -468,7 +468,7 @@ fn lane_name(board: &Board, id: &str) -> Option<String> {
         .lanes
         .into_iter()
         .find(|l| l.id == lane)
-        .map(|l| l.name)
+        .map(|l| (l.name, l.color))
 }
 
 /// Loads one card of the board in `dir` with its description rendered to sanitised HTML.
@@ -487,11 +487,13 @@ pub fn load_card(dir: &Path, id: &str) -> Result<CardDetail, String> {
     let title = Some(text("title"))
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| id.to_string());
+    let lane = lane_of(&board, id);
     Ok(CardDetail {
         id: id.to_string(),
         title,
         column,
-        lane: lane_name(&board, id),
+        lane_color: lane.as_ref().map(|(_, color)| color.clone()),
+        lane: lane.map(|(name, _)| name),
         html: render_markdown(&card.body),
         archived: card.is_archived(),
     })
@@ -730,6 +732,11 @@ mod tests {
             .expect("card");
         }
         let lane = |id| load_card(dir.path(), id).expect("card").lane;
+        assert_eq!(
+            load_card(dir.path(), "a").expect("a").lane_color.as_deref(),
+            Some("blue")
+        );
+        assert_eq!(load_card(dir.path(), "b").expect("b").lane_color, None);
         assert_eq!(lane("a").as_deref(), Some("User experience"));
         assert_eq!(lane("b"), None);
         assert_eq!(lane("c"), None);

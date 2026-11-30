@@ -1,6 +1,6 @@
 //! `view`: the read-only projection of a board that a viewer renders.
 
-use crate::board::{Board, CardFile};
+use crate::board::{Board, CardFile, LANE_COLORS};
 use crate::check::check;
 use crate::diagnostic::Diagnostic;
 use crate::order::Decimal;
@@ -24,6 +24,8 @@ pub struct CardSummary {
 pub struct LaneView {
     pub id: String,
     pub name: String,
+    /// The resolved colour name: the lane's own valid `color`, else the one at its position.
+    pub color: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +110,15 @@ fn text(card: &CardFile, key: &str) -> Option<String> {
     card.get(key)?.ok().filter(|v| !v.is_empty())
 }
 
+/// The colour of the lane at `index`: its own valid colour, else the positional one.
+fn lane_color(own: Option<&String>, index: usize) -> String {
+    own.filter(|c| LANE_COLORS.contains(&c.as_str()))
+        .map(String::as_str)
+        .or_else(|| LANE_COLORS.get(index % LANE_COLORS.len()).copied())
+        .unwrap_or("blue")
+        .to_string()
+}
+
 /// `(id, name)` of the usable items of a `columns:` or `lanes:` block: first-seen ids only,
 /// a missing name falls back to the id.
 fn named_items(items: Vec<crate::board::Column>) -> Vec<(String, String)> {
@@ -141,7 +152,13 @@ pub fn view_with_archived(board: &Board) -> BoardView {
 fn build(board: &Board, include_archived: bool) -> BoardView {
     let file = &board.board;
     let columns = named_items(file.columns());
-    let lanes = named_items(file.lanes());
+    let lane_items = file.lanes();
+    let lane_colors: BTreeMap<String, String> = lane_items
+        .iter()
+        .filter_map(|l| Some((l.id.clone()?, l.color.clone()?)))
+        .rev()
+        .collect();
+    let lanes = named_items(lane_items);
 
     let mut by_column: BTreeMap<&str, Vec<Entry>> = BTreeMap::new();
     let mut unsorted = Vec::new();
@@ -191,7 +208,12 @@ fn build(board: &Board, include_archived: bool) -> BoardView {
         columns,
         lanes: lanes
             .into_iter()
-            .map(|(id, name)| LaneView { id, name })
+            .enumerate()
+            .map(|(index, (id, name))| LaneView {
+                color: lane_color(lane_colors.get(&id), index),
+                id,
+                name,
+            })
             .collect(),
         unsorted,
         archived,

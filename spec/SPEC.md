@@ -75,6 +75,7 @@ Optional free Markdown describing the board.
 | `lanes` | no | List of swimlanes: horizontal rows across all columns. List order is display order. |
 | `lanes[].id` | yes | Same rules as a column id, unique among lanes. Cards refer to it. Never renamed. |
 | `lanes[].name` | yes | Display name. |
+| `lanes[].color` | no | One of `blue`, `violet`, `amber`, `green`, `red`, `teal`, `slate`. Left out: the lane takes the colour at its position in that list (first lane blue, second violet, …, wrapping). Any other value is `W005`; the lane then takes its positional colour. A viewer tints the lane's label and cells with it. |
 
 A column or lane item starts with `  - id: <id>`; its other keys follow on lines indented by four spaces.
 Unknown item keys are preserved. Everything after the closing `---` is the board description.
@@ -172,6 +173,7 @@ Warnings do not make a board invalid:
 | `W002` | Two active cards in one column with the same `order` (ties sort by id). |
 | `W003` | `archived` with a value other than `true`; the card counts as active. |
 | `W004` | Card `lane` is not a lane of `board.md` (or the board has no `lanes`); the card counts as without a lane. A malformed or duplicated lane id or a lane without a name in `board.md` is `E004`. |
+| `W005` | Lane `color` is not one of the named colours; the lane takes its positional colour. |
 
 A viewer shows cards with an unknown column in an extra "Unsorted" column and still renders the rest.
 
@@ -194,7 +196,8 @@ Column parameters accept an id or a name (case-insensitive). Positions are ancho
 | `column.rename` | `column`, `name` |
 | `column.move` | `column`, `before?` (column; default: end) |
 | `column.remove` | `column`, `move_to?` (column) |
-| `lane.add` | `name`, `id?`, `before?` (lane; default: end) |
+| `lane.add` | `name`, `id?`, `color?`, `before?` (lane; default: end) |
+| `lane.color` | `lane`, `color` (a named colour, or `""` to remove the key and use the positional colour) |
 | `lane.rename` | `lane`, `name` |
 | `lane.move` | `lane`, `before?` (lane; default: end) |
 | `lane.remove` | `lane`, `move_to?` (lane) |
@@ -238,7 +241,7 @@ markban rm <id>
 markban archive <id>            # hide a done card; its file, column and place stay
 markban unarchive <id>          # back, in its old column and place
 markban col add|rename|mv|rm ...
-markban lane add|rename|mv|rm ...
+markban lane add|rename|mv|rm|color ...
 markban run < commands.jsonl    # many commands, all or nothing
 markban check
 ```

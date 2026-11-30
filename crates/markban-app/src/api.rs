@@ -13,6 +13,8 @@ pub struct CardDetail {
     pub column: String,
     /// The name of the card's lane; `None` without a valid lane.
     pub lane: Option<String>,
+    /// The resolved colour name of that lane; `None` without a lane.
+    pub lane_color: Option<String>,
     pub html: String,
     /// True when the card is archived; the modal marks it.
     pub archived: bool,
