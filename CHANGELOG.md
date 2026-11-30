@@ -6,6 +6,8 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+## [0.7.1] - 2026-11-30
+
 ### Fixed
 
 - Viewer: a board with lanes can be dragged up and down as well as sideways; its scrollbars sit on the window
@@ -104,6 +106,7 @@ First release.
 - Packages: `@markban/core` (WASM), `remark-markban`, `@markban/svelte` with a Vite plugin.
 - Release binaries for Linux, macOS and Windows and a one-line install for the CLI and the agent skill.
 
+[0.7.1]: https://github.com/Skediaio/markban/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/Skediaio/markban/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/Skediaio/markban/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/Skediaio/markban/compare/v0.5.2...v0.5.3
