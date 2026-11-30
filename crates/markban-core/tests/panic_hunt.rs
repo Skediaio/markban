@@ -165,6 +165,8 @@ fn command() -> impl Strategy<Value = Command> {
         (text(), text()).prop_map(|(lane, name)| Command::LaneRename { lane, name }),
         (text(), opt()).prop_map(|(lane, before)| Command::LaneMove { lane, before }),
         (text(), opt()).prop_map(|(lane, move_to)| Command::LaneRemove { lane, move_to }),
+        (text(), opt()).prop_map(|(text, lane)| Command::RuleAdd { text, lane }),
+        (text(), opt()).prop_map(|(text, lane)| Command::RuleRemove { text, lane }),
     ]
 }
 

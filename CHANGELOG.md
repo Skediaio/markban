@@ -6,6 +6,14 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Added
+
+- Board and lane rules: an optional `rules:` list in `board.md` (and `rules:` under a lane), the commands
+  `rule.add` and `rule.remove`, and the CLI `markban about [-l LANE]`, `markban rule add|rm "text" [-l LANE]`.
+  `markban ls` ends with `rules: markban about` when there are rules, and `ls --json` carries `rules`. A card
+  whose work is split into other cards is done: the rules are where a board says so. Format version stays 0.1
+  (additive). The viewer shows them in a Rules dialog; on a phone the topbar buttons show only their icon, so they fit on one row.
+
 ## [0.8.0] - 2026-11-30
 
 ### Added

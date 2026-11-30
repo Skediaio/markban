@@ -874,3 +874,107 @@ fn labels_and_for_flags() {
     assert_ne!(bad.code, 0);
     assert!(bad.stderr.contains("unknown lane"), "{}", bad.stderr);
 }
+
+#[test]
+fn rules_about_and_the_ls_hint() {
+    let dir = init_board();
+    ok(dir.path(), &["lane", "add", "Design"]);
+    ok(dir.path(), &["lane", "add", "Dev Work", "--id", "dev"]);
+    let plain = ok(dir.path(), &["ls"]);
+    assert!(!plain.contains("rules:"), "{plain}");
+    assert_eq!(
+        ok(dir.path(), &["about"]),
+        "no rules; markban rule add \"...\" [-l <lane>]\n"
+    );
+    let before = read(dir.path(), "board.md");
+
+    assert_eq!(
+        ok(dir.path(), &["rule", "add", "Split cards are done."]),
+        "board\n"
+    );
+    assert_eq!(
+        ok(
+            dir.path(),
+            &["rule", "add", "Design: goes to Done.", "-l", "Design"]
+        ),
+        "design\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["rule", "add", "Dev rule", "-l", "dev"]),
+        "dev\n"
+    );
+    assert_eq!(
+        read(dir.path(), "board.md"),
+        before
+            .replace(
+                "columns:\n",
+                "rules:\n  - Split cards are done.\ncolumns:\n"
+            )
+            .replace(
+                "    name: Design\n",
+                "    name: Design\n    rules:\n      - \"Design: goes to Done.\"\n"
+            )
+            .replace(
+                "    name: Dev Work\n",
+                "    name: Dev Work\n    rules:\n      - Dev rule\n"
+            )
+    );
+
+    assert_eq!(
+        ok(dir.path(), &["about"]),
+        "- Split cards are done.\n## Design (design)\n- Design: goes to Done.\n## Dev Work (dev)\n- Dev rule\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["about", "-l", "design"]),
+        "- Split cards are done.\n## Design (design)\n- Design: goes to Done.\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["about", "-l", "Dev Work"]),
+        "- Split cards are done.\n## Dev Work (dev)\n- Dev rule\n"
+    );
+    let bad = mb(dir.path(), &["about", "-l", "zz"]);
+    assert_eq!(bad.code, 1);
+    assert_eq!(
+        bad.stderr,
+        "error: unknown lane 'zz'; valid lanes: design, dev\n"
+    );
+    let v: serde_json::Value = serde_json::from_str(&ok(dir.path(), &["ls", "--json"])).unwrap();
+    assert_eq!(v["rules"][0], "Split cards are done.");
+    assert_eq!(v["lanes"][0]["rules"][0], "Design: goes to Done.");
+
+    let listing = ok(dir.path(), &["ls"]);
+    assert!(listing.ends_with("\nrules: markban about\n"), "{listing}");
+    let listing = ok(dir.path(), &["ls", "--lane", "dev"]);
+    assert!(
+        listing.ends_with("\nrules: markban about -l dev\n"),
+        "{listing}"
+    );
+    let archived = ok(dir.path(), &["ls", "--archived"]);
+    assert!(!archived.contains("rules:"), "{archived}");
+
+    // Remove, with and without a lane; errors are one line.
+    let missing = mb(dir.path(), &["rule", "rm", "nope"]);
+    assert_eq!(missing.code, 1);
+    assert_eq!(
+        missing.stderr,
+        "error: no board rule 'nope'; rules: 'Split cards are done.'\n"
+    );
+    ok(dir.path(), &["rule", "rm", "Dev rule", "-l", "dev"]);
+    ok(
+        dir.path(),
+        &["rule", "rm", "Design: goes to Done.", "-l", "design"],
+    );
+    // only the board has rules now: the hint stays for any lane filter
+    let listing = ok(dir.path(), &["ls", "--lane", "dev"]);
+    assert!(
+        listing.ends_with("\nrules: markban about -l dev\n"),
+        "{listing}"
+    );
+    ok(dir.path(), &["rule", "rm", "Split cards are done."]);
+    assert_eq!(read(dir.path(), "board.md"), before);
+    assert!(!ok(dir.path(), &["ls"]).contains("rules:"));
+    assert_eq!(
+        mb(dir.path(), &["rule", "add", ""]).stderr,
+        "error: rule text must not be empty\n"
+    );
+}

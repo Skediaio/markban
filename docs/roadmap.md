@@ -32,6 +32,7 @@ Iteration 1: agents run a board through `markban`, people watch it in a read-onl
 | 18 | Viewer restyle: new palette, light and dark | Done 2026-11-30 (v0.3.0) |
 | 19 | Release process: SemVer, `CHANGELOG.md`, `scripts/release.sh`, versioned viewer image | Done 2026-11-30 |
 | 20 | Swimlanes: `lanes:` in `board.md`, `lane:` on cards, `W004`, `lane.*` commands, CLI, viewer rows | Done 2026-11-30 (v0.4.0); `@markban/svelte` does not draw lanes yet |
+| 21 | Board and lane rules: `rules:` in `board.md`, `rule.add`/`rule.remove`, `markban about`, hint at the end of `ls` | Done 2026-11-30; the viewer does not show them yet, `check` does not warn about them |
 
 ## Open
 

@@ -73,7 +73,7 @@ body {
   color: #ffffff;
 }
 .brand-name { font-size: 16px; font-weight: 600; }
-.logout, .history-button {
+.logout, .history-button, .rules-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -103,7 +103,7 @@ body {
 .theme-toggle .icon { display: none; }
 .theme-toggle:not([data-mode]) .icon-monitor, .theme-toggle[data-mode="system"] .icon-monitor,
 .theme-toggle[data-mode="light"] .icon-sun, .theme-toggle[data-mode="dark"] .icon-moon { display: block; }
-.theme-toggle:hover, .theme-toggle:focus-visible, .logout:hover, .logout:focus-visible, .history-button:hover, .history-button:focus-visible { border-color: var(--accent); color: var(--text); outline: none; }
+.theme-toggle:hover, .theme-toggle:focus-visible, .logout:hover, .logout:focus-visible, .history-button:hover, .history-button:focus-visible, .rules-button:hover, .rules-button:focus-visible { border-color: var(--accent); color: var(--text); outline: none; }
 
 .board-head h1 { margin: 0 0 4px; font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
 .description { margin: 0 0 16px; color: var(--muted); white-space: pre-wrap; }
@@ -505,6 +505,9 @@ p.error { margin-top: 0; }
   .column { flex-basis: 85vw; }
   .overlay { padding: 0; }
   .modal { border-radius: 0; min-height: 100%; max-width: none; padding: 20px; }
+  /* Topbar actions show only their icon, so Rules, History, theme and Log out fit side by side. */
+  .topbar-actions .action-label { display: none; }
+  .logout, .history-button, .rules-button { padding: 6px 8px; }
 }
 
 /* Pills never break inside; a line of pills wraps between them instead. */
@@ -597,6 +600,9 @@ p.error { margin-top: 0; }
 /* History panel and a card's own history: every entry has the same layout, a muted line with the
    time (and author), the subject, then card rows (title and small muted pills on one wrapping line). */
 .history-panel h2 { margin: 0 48px 12px 0; }
+.rules-list { margin: 0 0 8px; padding-left: 20px; line-height: 1.5; overflow-wrap: anywhere; }
+.rules-lane { display: flex; align-items: center; gap: 8px; margin: 20px 0 8px; font-size: 13px; font-weight: 650; color: var(--muted); }
+.rules-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lane); flex: none; }
 .history-day { margin: 20px 0 8px; font-size: 13px; font-weight: 650; color: var(--muted); }
 .history-commit { padding: 10px 0; border-top: 1px solid var(--divider); }
 .history-meta { display: flex; flex-wrap: wrap; gap: 0 10px; margin: 0; font-size: 12px; color: var(--muted); }

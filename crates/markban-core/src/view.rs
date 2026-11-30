@@ -33,6 +33,9 @@ pub struct LaneView {
     pub name: String,
     /// The resolved colour name: the lane's own valid `color`, else the one at its position.
     pub color: String,
+    /// The lane's rules (`rules:` under the lane in `board.md`); omitted when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +49,9 @@ pub struct ColumnView {
 pub struct BoardView {
     pub title: String,
     pub description: String,
+    /// The board's rules (`rules:` in `board.md`); omitted when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<String>,
     pub columns: Vec<ColumnView>,
     /// The board's lanes in display order; omitted when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -177,6 +183,11 @@ fn build(board: &Board, include_archived: bool) -> BoardView {
         .filter_map(|l| Some((l.id.clone()?, l.color.clone()?)))
         .rev()
         .collect();
+    let lane_rules: BTreeMap<String, Vec<String>> = lane_items
+        .iter()
+        .filter_map(|l| Some((l.id.clone()?, l.rules.clone())))
+        .rev()
+        .collect();
     let lanes = named_items(lane_items);
 
     let mut by_column: BTreeMap<&str, Vec<Entry>> = BTreeMap::new();
@@ -226,12 +237,14 @@ fn build(board: &Board, include_archived: bool) -> BoardView {
             .and_then(Result::ok)
             .unwrap_or_default(),
         description: file.description.trim().to_string(),
+        rules: file.rules(),
         columns,
         lanes: lanes
             .into_iter()
             .enumerate()
             .map(|(index, (id, name))| LaneView {
                 color: lane_color(lane_colors.get(&id), index),
+                rules: lane_rules.get(&id).cloned().unwrap_or_default(),
                 id,
                 name,
             })

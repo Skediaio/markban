@@ -415,6 +415,7 @@ fn failed_view(message: String) -> BoardView {
     BoardView {
         title: String::new(),
         description: String::new(),
+        rules: Vec::new(),
         columns: Vec::new(),
         lanes: Vec::new(),
         unsorted: Vec::new(),

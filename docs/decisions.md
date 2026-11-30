@@ -4,6 +4,20 @@ Decisions taken, newest first, each with its reason. Open decisions at the botto
 
 ## Taken
 
+### 2026-11-30: Cards are work; board and lane rules are a `rules:` list in board.md
+
+An agent that split a design card into build cards left the design card behind with only rules in it and no open
+task; it would not move it to Done ("it's not a task"), so it sat in the backlog. The board had no place for
+how it is used and no way for an agent to find that. Decision: a card is always work, so there is no rule-card
+type. The rules live in the frontmatter of `board.md` as `rules:` (a list, one line per rule), one list for the
+board and one per lane, read with `markban about` and changed with `rule.add` / `rule.remove`. Rejected: a
+rule-card type (a card that is never done breaks the board's meaning and every "what is open" query);
+multi-line rule text (it needs a block scalar, which breaks the strict line-based subset and costs tokens: a
+rule that needs paragraphs is documentation, and belongs in the project's docs with a link from the card).
+`rule.remove` matches the exact text instead of a number, because a number hits the wrong rule when someone
+edits the list at the same time. The format version stays 0.1: the key is optional and older tools preserve it
+as an unknown key. Product rules (principles, acceptance criteria) stay in the project's docs, not on the board.
+
 ### 2026-11-30: Labels, `for`, change dots and History in the viewer
 
 - **`labels` is a comma list in one plain value** because the frontmatter subset has no card lists. Items are

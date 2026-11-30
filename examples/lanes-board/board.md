@@ -1,6 +1,8 @@
 ---
 markban: 0.1
 title: Website relaunch
+rules:
+  - A card whose work is split into other cards is done.
 columns:
   - id: todo
     name: To do
@@ -11,6 +13,8 @@ columns:
 lanes:
   - id: design
     name: Design
+    rules:
+      - A design card goes to Done once the design is in the file.
   - id: dev
     name: Development
     color: teal

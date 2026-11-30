@@ -80,6 +80,7 @@ fn App() -> Element {
     use_context_provider(|| board);
     let history_ok = use_resource(history_available);
     let mut show_history = use_signal(|| false);
+    let mut show_rules = use_signal(|| false);
 
     // Long poll: each call returns when the server's revision changes (or after ~25 s).
     use_future(move || async move {
@@ -116,13 +117,26 @@ fn App() -> Element {
                     span { class: "brand-name", "markban" }
                 }
                 div { class: "topbar-actions",
+                    if board.read().as_ref().is_some_and(has_rules) {
+                        button {
+                            class: "rules-button",
+                            title: "Rules",
+                            "aria-label": "Rules",
+                            r#type: "button",
+                            onclick: move |_| show_rules.set(true),
+                            {icon("scroll-text", 14)}
+                            span { class: "action-label", "Rules" }
+                        }
+                    }
                     if let Some(Ok(true)) = *history_ok.read() {
                         button {
                             class: "history-button",
+                            title: "History",
+                            "aria-label": "History",
                             r#type: "button",
                             onclick: move |_| show_history.set(true),
                             {icon("history", 14)}
-                            "History"
+                            span { class: "action-label", "History" }
                         }
                     }
                     button {
@@ -134,9 +148,13 @@ fn App() -> Element {
                         {icon_with("moon", 14, "icon icon-moon")}
                     }
                     if let Some(Ok(true)) = *login.read() {
-                        a { class: "logout", href: "/logout",
+                        a {
+                            class: "logout",
+                            href: "/logout",
+                            title: "Log out",
+                            "aria-label": "Log out",
                             {icon("log-out", 14)}
-                            "Log out"
+                            span { class: "action-label", "Log out" }
                         }
                     }
                 }
@@ -148,6 +166,9 @@ fn App() -> Element {
                 Some(view) => rsx! { BoardPage { view, selected } },
                 None => rsx! { p { class: "loading", "Loading board..." } },
             }
+        }
+        if show_rules() {
+            RulesPanel { show: show_rules }
         }
         if show_history() {
             HistoryPanel { show: show_history, selected }
@@ -511,6 +532,71 @@ fn card_exists(id: &str) -> bool {
                 .any(|c| c.id == id)
         })
     })
+}
+
+/// Whether the board or any of its lanes has rules.
+fn has_rules(view: &BoardView) -> bool {
+    !view.rules.is_empty() || view.lanes.iter().any(|l| !l.rules.is_empty())
+}
+
+/// One list of rules, in file order.
+fn rules_list(rules: &[String]) -> Element {
+    rsx! {
+        ul { class: "rules-list",
+            for (n , rule) in rules.iter().enumerate() {
+                li { key: "{n}", "{rule}" }
+            }
+        }
+    }
+}
+
+/// The board's rules, then those of each lane that has any.
+#[component]
+fn RulesPanel(show: Signal<bool>) -> Element {
+    let board = use_context::<Signal<Option<BoardView>>>();
+    let guard = board.read();
+    let Some(view) = guard.as_ref() else {
+        return VNode::empty();
+    };
+    rsx! {
+        div {
+            class: "overlay",
+            tabindex: "0",
+            onmounted: move |e| async move {
+                let _ = e.set_focus(true).await;
+            },
+            onclick: move |_| show.set(false),
+            onkeydown: move |e| {
+                if e.key() == Key::Escape {
+                    show.set(false);
+                }
+            },
+            div {
+                class: "modal rules-panel",
+                role: "dialog",
+                "aria-modal": "true",
+                "aria-label": "Rules",
+                onclick: move |e| e.stop_propagation(),
+                button {
+                    class: "close",
+                    "aria-label": "Close",
+                    onclick: move |_| show.set(false),
+                    {icon("x", 20)}
+                }
+                h2 { "Rules" }
+                if !view.rules.is_empty() {
+                    {rules_list(&view.rules)}
+                }
+                for lane in view.lanes.iter().filter(|l| !l.rules.is_empty()) {
+                    h3 { key: "{lane.id}", class: "rules-lane lane-c-{lane.color}",
+                        span { class: "rules-dot" }
+                        "{lane.name}"
+                    }
+                    {rules_list(&lane.rules)}
+                }
+            }
+        }
+    }
 }
 
 /// The board's git history, grouped by day; a row opens its card.
@@ -1029,6 +1115,12 @@ fn icon_with(name: &'static str, size: u32, class: &'static str) -> Element {
             path { d: "M3 3v5h5" }
             path { d: "M12 7v5l4 2" }
         },
+        "scroll-text" => rsx! {
+            path { d: "M15 12h-5" }
+            path { d: "M15 8h-5" }
+            path { d: "M19 17V5a2 2 0 0 0-2-2H4" }
+            path { d: "M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" }
+        },
         "rows-3" => rsx! {
             rect { width: "18", height: "18", x: "3", y: "3", rx: "2" }
             path { d: "M21 9H3" }
@@ -1065,6 +1157,37 @@ fn lane_cell_class(muted: bool, tone: &str, closed: bool) -> String {
         format!("{base} closed")
     } else {
         base
+    }
+}
+
+#[cfg(test)]
+mod has_rules_tests {
+    use super::has_rules;
+    use markban_core::view::{BoardView, LaneView};
+
+    fn view(rules: &[&str], lane_rules: &[&str]) -> BoardView {
+        BoardView {
+            title: String::new(),
+            description: String::new(),
+            rules: rules.iter().map(|r| r.to_string()).collect(),
+            columns: Vec::new(),
+            lanes: vec![LaneView {
+                id: "a".into(),
+                name: "A".into(),
+                color: "blue".into(),
+                rules: lane_rules.iter().map(|r| r.to_string()).collect(),
+            }],
+            unsorted: Vec::new(),
+            archived: Vec::new(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rules_on_the_board_or_any_lane_count() {
+        assert!(!has_rules(&view(&[], &[])));
+        assert!(has_rules(&view(&["r"], &[])));
+        assert!(has_rules(&view(&[], &["r"])));
     }
 }
 

@@ -144,6 +144,20 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         move_to: Option<String>,
     },
+    /// Adds a rule to the board's `rules:` list, or to the lane `lane`'s.
+    #[serde(rename = "rule.add")]
+    RuleAdd {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lane: Option<String>,
+    },
+    /// Removes the rule with exactly this text from the board's list, or the lane `lane`'s.
+    #[serde(rename = "rule.remove")]
+    RuleRemove {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lane: Option<String>,
+    },
 }
 
 impl Command {
@@ -491,6 +505,8 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
             lane
         }
         Command::LaneRemove { lane, move_to } => lane_remove(board, lane, move_to.as_deref())?,
+        Command::RuleAdd { text, lane } => rule_add(board, text, lane.as_deref())?,
+        Command::RuleRemove { text, lane } => rule_remove(board, text, lane.as_deref())?,
     };
     Ok(Outcome { id })
 }
@@ -1101,6 +1117,77 @@ fn lane_color_param(color: &str) -> Result<Option<&str>, CommandError> {
             LANE_COLORS.join(", ")
         )))
     }
+}
+
+// ---- rules ----
+
+/// Longest rule, in characters.
+const MAX_RULE_CHARS: usize = 300;
+
+/// The lane id a rule command acts on (`None`: the board), and the rules that list holds.
+fn rule_scope(
+    board: &Board,
+    lane: Option<&str>,
+) -> Result<(Option<String>, Vec<String>), CommandError> {
+    match lane {
+        None => Ok((None, board.board.rules())),
+        Some(wanted) => {
+            let id = resolve_lane(board, wanted)?;
+            let rules = board
+                .board
+                .lanes()
+                .into_iter()
+                .find(|l| l.id.as_deref() == Some(id.as_str()))
+                .map(|l| l.rules)
+                .unwrap_or_default();
+            Ok((Some(id), rules))
+        }
+    }
+}
+
+fn rule_add(board: &mut Board, text: &str, lane: Option<&str>) -> Result<String, CommandError> {
+    one_line("rule text", text)?;
+    if text.chars().count() > MAX_RULE_CHARS {
+        return Err(CommandError::Invalid(format!(
+            "rule text must be at most {MAX_RULE_CHARS} characters; shorten it"
+        )));
+    }
+    let (lane, rules) = rule_scope(board, lane)?;
+    let text = text.trim();
+    if rules.iter().any(|r| r == text) {
+        return Err(CommandError::Invalid(format!(
+            "rule '{}' already exists{}",
+            flat(text),
+            lane.as_deref()
+                .map_or_else(String::new, |l| format!(" in lane '{l}'"))
+        )));
+    }
+    board.board.add_rule(lane.as_deref(), text)?;
+    Ok(lane.unwrap_or_else(|| "board".to_string()))
+}
+
+fn rule_remove(board: &mut Board, text: &str, lane: Option<&str>) -> Result<String, CommandError> {
+    let (lane, rules) = rule_scope(board, lane)?;
+    let text = text.trim();
+    if !board.board.remove_rule(lane.as_deref(), text)? {
+        let existing = if rules.is_empty() {
+            "(none)".to_string()
+        } else {
+            rules
+                .iter()
+                .map(|r| format!("'{}'", flat(r)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let scope = lane
+            .as_deref()
+            .map_or_else(|| "board".to_string(), |l| format!("lane '{l}'"));
+        return Err(CommandError::Invalid(format!(
+            "no {scope} rule '{}'; rules: {existing}",
+            flat(text),
+        )));
+    }
+    Ok(lane.unwrap_or_else(|| "board".to_string()))
 }
 
 fn lane_add(

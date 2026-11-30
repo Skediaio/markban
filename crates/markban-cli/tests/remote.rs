@@ -181,6 +181,22 @@ fn remote_and_local_give_identical_output_exit_codes_and_files() {
         ),
         (vec!["check"], None),
         (vec!["ls"], None),
+        (vec!["about"], None),
+        (vec!["lane", "add", "Design"], None),
+        (vec!["rule", "add", "Board rule"], None),
+        (vec!["rule", "add", "Board rule"], None),
+        (vec!["rule", "add", "Lane: rule", "-l", "design"], None),
+        (vec!["rule", "add", "X", "-l", "nope"], None),
+        (vec!["about"], None),
+        (vec!["about", "-l", "design"], None),
+        (vec!["about", "-l", "nope"], None),
+        (vec!["ls"], None),
+        (vec!["ls", "--lane", "design"], None),
+        (vec!["ls", "--json"], None),
+        (vec!["rule", "rm", "Lane: rule", "-l", "design"], None),
+        (vec!["rule", "rm", "Nope"], None),
+        (vec!["rule", "rm", "Board rule"], None),
+        (vec!["about"], None),
     ];
     let mut codes = Vec::new();
     for (args, stdin) in &steps {

@@ -156,6 +156,15 @@ pub enum Cmd {
     /// Add, rename, move or remove swimlanes.
     #[command(subcommand)]
     Lane(LaneCmd),
+    /// Print the board's rules, and those of every lane (or of one lane with -l).
+    About {
+        /// Only the rules of this lane (id or name), after the board's.
+        #[arg(short, long, value_name = "LANE")]
+        lane: Option<String>,
+    },
+    /// Add or remove board and lane rules.
+    #[command(subcommand)]
+    Rule(RuleCmd),
     /// Create a board in the target directory (default: the current directory).
     Init {
         title: String,
@@ -302,6 +311,24 @@ pub enum ColCmd {
         /// Move its cards to this column first.
         #[arg(long, value_name = "COL")]
         move_to: Option<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum RuleCmd {
+    /// Add a rule (one line, at most 300 characters) to the board or to a lane.
+    Add {
+        text: String,
+        /// Add it to this lane (id or name) instead of the board.
+        #[arg(short, long, value_name = "LANE")]
+        lane: Option<String>,
+    },
+    /// Remove the rule with exactly this text from the board or from a lane.
+    Rm {
+        text: String,
+        /// Remove it from this lane (id or name) instead of the board.
+        #[arg(short, long, value_name = "LANE")]
+        lane: Option<String>,
     },
 }
 

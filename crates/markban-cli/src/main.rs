@@ -7,12 +7,12 @@ mod cli;
 mod remote;
 
 use clap::Parser;
-use cli::{BoardCmd, Cli, Cmd, ColCmd, LaneCmd, Position, ServerCmd, UserCmd};
+use cli::{BoardCmd, Cli, Cmd, ColCmd, LaneCmd, Position, RuleCmd, ServerCmd, UserCmd};
 use markban_core::Command;
 use markban_core::diagnostic::Severity;
 use markban_core::fs::{self, RunError};
 use markban_core::search::SearchResults;
-use markban_core::view::{self, BoardView, CardDetail, CardSummary};
+use markban_core::view::{self, BoardView, CardDetail, CardSummary, LaneView};
 use markban_server::access;
 use remote::{Remote, RemoteError};
 use std::io::Write;
@@ -437,6 +437,8 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
         Cmd::Unarchive { id } => one(Command::CardUnarchive { id })?,
         Cmd::Col(col) => one(column_command(col))?,
         Cmd::Lane(lane) => one(lane_command(lane))?,
+        Cmd::Rule(rule) => one(rule_command(rule))?,
+        Cmd::About { lane } => emit(&render_about(&target.view()?, lane.as_deref())?),
         Cmd::Init { title, columns } => {
             let init = [Command::BoardInit { title, columns }];
             match target {
@@ -486,6 +488,13 @@ fn column_command(col: ColCmd) -> Command {
         ColCmd::Rename { column, name } => Command::ColumnRename { column, name },
         ColCmd::Mv { column, before } => Command::ColumnMove { column, before },
         ColCmd::Rm { column, move_to } => Command::ColumnRemove { column, move_to },
+    }
+}
+
+fn rule_command(rule: RuleCmd) -> Command {
+    match rule {
+        RuleCmd::Add { text, lane } => Command::RuleAdd { text, lane },
+        RuleCmd::Rm { text, lane } => Command::RuleRemove { text, lane },
     }
 }
 
@@ -580,26 +589,10 @@ fn render_ls(view: &BoardView, filter: &LsFilter<'_>) -> Result<String, Fail> {
         }
         return Ok(out);
     }
-    let lane_id = match filter.lane {
-        Some(f) => Some(
-            view.lanes
-                .iter()
-                .find(|l| l.id.eq_ignore_ascii_case(f) || l.name.eq_ignore_ascii_case(f))
-                .map(|l| l.id.as_str())
-                .ok_or_else(|| {
-                    let valid: Vec<&str> = view.lanes.iter().map(|l| l.id.as_str()).collect();
-                    Fail::from(format!(
-                        "unknown lane '{f}'; valid lanes: {}",
-                        if valid.is_empty() {
-                            "(none)".to_string()
-                        } else {
-                            valid.join(", ")
-                        }
-                    ))
-                })?,
-        ),
-        None => None,
-    };
+    let lane_id = filter
+        .lane
+        .map(|f| find_lane(view, f).map(|l| l.id.as_str()))
+        .transpose()?;
     let in_lane = |card: &&CardSummary| {
         lane_id.is_none_or(|id| card.lane.as_deref() == Some(id))
             && filter
@@ -663,6 +656,58 @@ fn render_ls(view: &BoardView, filter: &LsFilter<'_>) -> Result<String, Fail> {
             "! {} problem(s); run markban check\n",
             view.diagnostics.len()
         ));
+    }
+    let has_rules = !view.rules.is_empty()
+        || view
+            .lanes
+            .iter()
+            .any(|l| !l.rules.is_empty() && lane_id.is_none_or(|id| id == l.id));
+    if has_rules {
+        out.push_str(&match lane_id {
+            Some(id) => format!("rules: markban about -l {id}\n"),
+            None => "rules: markban about\n".to_string(),
+        });
+    }
+    Ok(out)
+}
+
+/// The lane of the view with this id or name (case-insensitive).
+fn find_lane<'a>(view: &'a BoardView, wanted: &str) -> Result<&'a LaneView, Fail> {
+    view.lanes
+        .iter()
+        .find(|l| l.id.eq_ignore_ascii_case(wanted) || l.name.eq_ignore_ascii_case(wanted))
+        .ok_or_else(|| {
+            let valid: Vec<&str> = view.lanes.iter().map(|l| l.id.as_str()).collect();
+            Fail::from(format!(
+                "unknown lane '{wanted}'; valid lanes: {}",
+                if valid.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    valid.join(", ")
+                }
+            ))
+        })
+}
+
+/// `markban about`: the board's rules, then each lane's under `## <name> (<id>)`; with
+/// `lane`, only that lane's.
+fn render_about(view: &BoardView, lane: Option<&str>) -> Result<String, Fail> {
+    let only = lane.map(|f| find_lane(view, f)).transpose()?;
+    let mut out = String::new();
+    for rule in &view.rules {
+        out.push_str(&format!("- {rule}\n"));
+    }
+    for l in &view.lanes {
+        if l.rules.is_empty() || only.is_some_and(|o| o.id != l.id) {
+            continue;
+        }
+        out.push_str(&format!("## {} ({})\n", l.name, l.id));
+        for rule in &l.rules {
+            out.push_str(&format!("- {rule}\n"));
+        }
+    }
+    if out.is_empty() {
+        out.push_str("no rules; markban rule add \"...\" [-l <lane>]\n");
     }
     Ok(out)
 }

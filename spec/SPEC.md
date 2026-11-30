@@ -38,7 +38,7 @@ strict subset of YAML:
 - A value is either **plain** (the rest of the line, trimmed) or **double-quoted** (`"..."` with the escapes
   `\"` and `\\`). Writers quote a value when it is empty, starts or ends with a space, starts with one of
   `` "'[]{}&*!|>%@`#,?: ``, starts with `-` and is not a decimal number, or contains `: ` or ` #`.
-- `board.md` has one block key, `columns:`, followed by list items (see § 3).
+- `board.md` has the block keys `columns:`, `lanes:` and `rules:`, each followed by list items (see § 3).
 - An empty value counts as missing. If a key appears twice, the first one counts.
 - Any other line inside the block, and any key markban does not know, is preserved byte for byte.
 
@@ -75,10 +75,19 @@ Optional free Markdown describing the board.
 | `lanes` | no | List of swimlanes: horizontal rows across all columns. List order is display order. |
 | `lanes[].id` | yes | Same rules as a column id, unique among lanes. Cards refer to it. Never renamed. |
 | `lanes[].name` | yes | Display name. |
+| `rules` | no | The board's rules: how this board is used. One item per rule, `  - <value>`, one line each, with the normal value rules (plain or double-quoted). Empty items are ignored. |
+| `lanes[].rules` | no | The lane's rules, as `    rules:` followed by items `      - <value>`. Columns have no rules. |
 | `lanes[].color` | no | One of `blue`, `violet`, `amber`, `green`, `red`, `teal`, `slate`. Left out: the lane takes the colour at its position in that list (first lane blue, second violet, …, wrapping). Any other value is `W005`; the lane then takes its positional colour. A viewer tints the lane's label and cells with it. |
 
 A column or lane item starts with `  - id: <id>`; its other keys follow on lines indented by four spaces.
 Unknown item keys are preserved. Everything after the closing `---` is the board description.
+
+**Rules** say how the board is used, for example "A card whose work is split into other cards is done." or, under
+a lane, "A DES card goes to Done once the design is in the file." A card is always work, so rules are not
+cards. A tool inserts a missing top-level `rules:` just before `columns:` and a lane's `rules:` after the lane's
+last key line; removing a list's last rule removes its `rules:` line too. The key is optional and the format
+version stays `0.1`: older tools preserve it as an unknown key. Lasting product rules (principles, acceptance
+criteria) belong in the project's docs, which a card links to, not on the board.
 
 **Lanes** group cards across the columns, for example per theme, team or urgency. They are optional: a board
 without `lanes` has no lanes and looks as before. Lanes do not change the order of a column: `order` still sorts
@@ -142,6 +151,10 @@ These rules hold for agents editing by hand and for tools.
 - **Put a card in a lane**: set `lane` to a lane id; remove the line to take it out of its lane. Add, rename
   or reorder lanes in `lanes` in `board.md`; remove a lane only when no card refers to it (archived cards count).
 - **Remove a column**: only when no card refers to it (archived cards count); move or remove its cards first.
+- **Read the rules** (`markban about [-l <lane>]`) before changing cards.
+- **Finish a split card**: a card whose remaining work is split into other cards is done; move it to the done
+  column. Lasting product rules go in the project's docs, which the card links to.
+- **Add or remove a rule**: edit `rules:` in `board.md` (a lane's under its item), one line per rule.
 - Preserve unknown keys, lines and content. Keep line endings as they are.
 - Never write a file partially: write a temporary file next to it and rename it into place.
 - Tools that write take an exclusive advisory lock on `.markban.lock` in the board directory for the whole
@@ -204,6 +217,8 @@ Column parameters accept an id or a name (case-insensitive). Positions are ancho
 | `lane.rename` | `lane`, `name` |
 | `lane.move` | `lane`, `before?` (lane; default: end) |
 | `lane.remove` | `lane`, `move_to?` (lane) |
+| `rule.add` | `text`, `lane?` (lane; default: the board's rules) |
+| `rule.remove` | `text`, `lane?` (lane; default: the board's rules) |
 
 † Position: one of `top: true`, `before: <card id>`, `after: <card id>`; default the end of the column.
 
@@ -211,6 +226,11 @@ Column parameters accept an id or a name (case-insensitive). Positions are ancho
 (an empty string on `card.edit` removes the key). A command refuses a `for` that is not a lane and a label that is
 empty, over 32 characters or holds a comma or line break. The keys are written after `lane` (or `column`).
 `lane.remove` removes the `for` key of cards meant for the removed lane.
+
+`rule.add` refuses a text that is empty, holds a line break, is longer than 300 characters or is already in that
+list, and an unknown lane (the error lists the valid ones). `rule.remove` matches the exact text, never a
+number, so a concurrent edit of the list cannot make it hit the wrong rule; when nothing matches, the error lists
+the rules that exist. Both print `board` or the lane id as the affected id.
 
 § `lane`: a lane id or name (case-insensitive); an empty string takes the card out of its lane; left out, the
 lane stays as it is. `card.move` with only `lane` changes the lane and keeps the card's place in its column.
@@ -250,12 +270,21 @@ markban archive <id>            # hide a done card; its file, column and place s
 markban unarchive <id>          # back, in its old column and place
 markban col add|rename|mv|rm ...
 markban lane add|rename|mv|rm|color ...
+markban about [-l Lane]         # the board's rules, then each lane's (or one lane's); read before changing cards
+markban rule add "text" [-l Lane]   # add a rule to the board, or to a lane
+markban rule rm "text" [-l Lane]    # remove the rule with exactly this text
 markban run < commands.jsonl    # many commands, all or nothing
 markban check
 ```
 
 In `markban ls`, a card in a lane prints its lane id as a third field: `<id>  <title>  [<lane>]`; labels follow as
 `[TP,Billing]` and a `for` lane as `for:<lane>`, each only when present.
+
+When the board or a lane has rules, `markban ls` ends with one line, `rules: markban about` (with `--lane L`:
+`rules: markban about -l L`, which shows only that lane's rules after the board's). `markban about` prints the
+board's rules as `- <rule>`, then each lane that has rules under `## <Lane name> (<id>)`; with no rules at all it
+prints `no rules; markban rule add "..." [-l <lane>]`. `ls --json` and the board view carry `rules` (board and
+lane), left out when empty.
 
 Success prints the affected id only. An error is one line saying what is wrong and what is valid.
 `markban ls` prints at most one line about problems (`! N problem(s); run markban check`); `markban check`
@@ -396,7 +425,7 @@ limiting and per-client connection limits, and limits on slow clients beyond the
 above; the server has no notion of client addresses.
 
 **CLI remote mode.** With `MARKBAN_URL` (or `--url`) set, every board command (`ls`, `show`, `search`, `add`,
-`mv`, `edit`, `rm`, `archive`, `unarchive`, `col`, `init`, `run`, `check`) sends the same commands to the
+`mv`, `edit`, `rm`, `archive`, `unarchive`, `col`, `lane`, `rule`, `about`, `init`, `run`, `check`) sends the same commands to the
 server and prints the same output with the same exit codes as locally. The token comes from `MARKBAN_TOKEN` (`--token` works but shows in the
 process list); the board from `-b <id>` or `MARKBAN_BOARD`, which is a board id in remote mode and a
 directory locally. `-C` is refused in remote mode. Two commands only work remotely: `markban boards [--json]`

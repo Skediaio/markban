@@ -19,12 +19,14 @@ Commands, output and exit codes are identical in both modes.
 
 ## 2. Workflow
 
-1. `markban ls` once: the whole board, one line per card (`<id>  <title>` under `## <Column> (<column id>) <n>`).
-2. `markban show <id>` only for a card whose description you need. `markban search <terms…>` finds cards by
+1. `markban about` once (`-l <lane>` when you work in one lane): the board's rules, such as what Done means
+   per lane. Follow them. `markban ls` ends with `rules: markban about` when the board has rules.
+2. `markban ls` once: the whole board, one line per card (`<id>  <title>` under `## <Column> (<column id>) <n>`).
+3. `markban show <id>` only for a card whose description you need. `markban search <terms…>` finds cards by
    content (titles, descriptions, columns) when you do not know the id; archived cards are included and
    marked.
-3. Change it with one command, or with `markban run` for several changes.
-4. Read the result: success prints only the affected id. Do not run `ls` again just to confirm.
+4. Change it with one command, or with `markban run` for several changes.
+5. Read the result: success prints only the affected id. Do not run `ls` again just to confirm.
 
 ### Local mode: you handle git, the person does not
 
@@ -64,6 +66,8 @@ markban lane color <lane> <color|"">   # blue violet amber green red teal slate;
 markban lane rm <lane> [--move-to <lane>]
 markban ls [<column>] [--lane <lane>] [--label <L>]   # a card in a lane ends with [<lane id>], then [labels] and for:<lane>
 markban search <term> [<term>…]     # find cards by content; all terms must match, archived included
+markban about [-l <lane>]         # the board's rules (and that lane's); read before changing cards
+markban rule add "text" [-l <lane>] | rule rm "text" [-l <lane>]   # one line per rule; rm by exact text
 markban check                     # all diagnostics; exit 1 when the board has errors
 markban log -n 10                 # server mode only: who changed what
 ```
@@ -90,7 +94,7 @@ EOF
 
 Command names: `card.add`, `card.move`, `card.edit`, `card.remove`, `card.archive`, `card.unarchive`,
 `column.add`, `column.rename`, `column.move`, `column.remove`, `lane.add`, `lane.rename`, `lane.move`,
-`lane.remove`, `lane.color` (`card.add` and `card.move` take `lane`; `""` clears it; `card.add` and `card.edit`
+`lane.remove`, `lane.color`, `rule.add`, `rule.remove` (`text`, optional `lane`) (`card.add` and `card.move` take `lane`; `""` clears it; `card.add` and `card.edit`
 take `labels` (array; empty clears) and `for` (lane; `""` clears)). On an error the output names the failing line;
 nothing was changed.
 
@@ -112,6 +116,9 @@ as `--if-unchanged <sha256>` to `edit`. A changed card then gives exit 3 instead
 - Close a finished card with `markban archive`, not `rm`: the card keeps its column and place and can come
   back with `markban unarchive`. `rm` deletes the file; git is the undo. `markban ls` hides archived cards and
   ends with `N archived card(s)`; `markban ls --archived` lists only them.
+- A card whose remaining work is split into other cards is done: move it to the done column (or archive it).
+  Do not leave it open because only rules are left in it. Board rules go in `markban rule add`; product rules
+  (principles, acceptance criteria) go in the project's docs, and the card links to them.
 - Use the CLI. Editing files by hand is allowed only in local mode, and then follow `spec/SPEC.md` "Rules for
   writers" of markban: one card per file, move a card by changing `column`, never rename a card file.
 - Never invent card ids, never rename them, never move card files between directories.

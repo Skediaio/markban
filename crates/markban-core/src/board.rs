@@ -2,8 +2,8 @@
 
 use crate::diagnostic::{Code, Diagnostic};
 use crate::frontmatter::{
-    Frontmatter, FrontmatterError, ValueError, key_line, line_number, parse_value, rewrite_line,
-    strip_eol,
+    Frontmatter, FrontmatterError, ValueError, format_value, key_line, line_number, parse_value,
+    rewrite_line, strip_eol,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -13,6 +13,10 @@ const COLUMN_ITEM_PREFIX: &str = "  - ";
 const ITEM_KEY_INDENT: usize = 4;
 const COLUMNS: &str = "columns";
 const LANES: &str = "lanes";
+const RULES: &str = "rules";
+const RULE_ITEM_PREFIX: &str = "  - ";
+const LANE_RULE_ITEM_PREFIX: &str = "      - ";
+const LANE_RULE_INDENT: &str = "      ";
 
 /// The named lane colours, in the order lanes take them by position.
 pub const LANE_COLORS: [&str; 7] = ["blue", "violet", "amber", "green", "red", "teal", "slate"];
@@ -43,6 +47,12 @@ pub struct Column {
     pub color: Option<String>,
     /// Index of the `color` line in the frontmatter lines.
     pub color_at: Option<usize>,
+    /// The item's `rules` list (items with an empty value are left out).
+    pub rules: Vec<String>,
+    /// Index of the item's `rules:` line in the frontmatter lines.
+    pub rules_at: Option<usize>,
+    /// Index after the last line of the item's `rules` list; meaningful when `rules_at` is set.
+    pub rules_end: usize,
     /// Value errors (key, error) found in `id` or `name`.
     pub errors: Vec<(&'static str, ValueError)>,
     /// Index of the item's first line in the frontmatter lines.
@@ -297,14 +307,7 @@ impl BoardFile {
                         matches!(item_key(strip_eol(l), i == lane.start), Some(("name", _)))
                     })
                 });
-                let last = (lane.start..lane.end)
-                    .rev()
-                    .find(|&i| {
-                        lines
-                            .get(i)
-                            .is_some_and(|l| !strip_eol(l).trim().is_empty())
-                    })
-                    .unwrap_or(lane.start);
+                let last = last_content_line(lines, &lane);
                 let at = name_at.unwrap_or(last) + 1;
                 let line =
                     rewrite_line(&format!("    color:{eol}"), ITEM_KEY_INDENT, "color", color);
@@ -313,6 +316,100 @@ impl BoardFile {
             (None, None) => {}
         }
         Ok(())
+    }
+
+    /// The board's `rules:` list in file order (items with an empty or malformed value are
+    /// left out).
+    #[must_use]
+    pub fn rules(&self) -> Vec<String> {
+        let Some((header, end)) = self.block(RULES) else {
+            return Vec::new();
+        };
+        let lines = self.frontmatter.lines();
+        (header + 1..end)
+            .filter_map(|i| rule_value(strip_eol(lines.get(i)?), RULE_ITEM_PREFIX))
+            .collect()
+    }
+
+    /// Adds a rule at the end of the board's `rules:` list, or of the lane `lane` (an id).
+    /// Creates the list when missing: the board's just before `columns:`, a lane's after the
+    /// lane's last key.
+    ///
+    /// # Errors
+    /// Unknown lane, or a text with a line break.
+    pub fn add_rule(&mut self, lane: Option<&str>, text: &str) -> Result<(), BoardError> {
+        if text.contains(['\n', '\r']) {
+            return Err(ValueError::Newline.into());
+        }
+        let eol = self.frontmatter.dominant_eol();
+        let value = format_value(text);
+        match lane {
+            Some(id) => {
+                let lane = self.find_item(LANES, id)?;
+                let lines = self.frontmatter.lines_mut();
+                let item = format!("{LANE_RULE_ITEM_PREFIX}{value}{eol}");
+                match lane.rules_at {
+                    Some(_) => lines.insert(lane.rules_end.min(lines.len()), item),
+                    None => {
+                        let last = last_content_line(lines, &lane);
+                        let at = (last + 1).min(lines.len());
+                        lines.splice(at..at, [format!("    {RULES}:{eol}"), item]);
+                    }
+                }
+            }
+            None => {
+                let item = format!("{RULE_ITEM_PREFIX}{value}{eol}");
+                if let Some((_, end)) = self.block(RULES) {
+                    let lines = self.frontmatter.lines_mut();
+                    lines.insert(end.min(lines.len()), item);
+                } else {
+                    let at = self
+                        .block(COLUMNS)
+                        .map_or(self.frontmatter.lines().len(), |(header, _)| header);
+                    let lines = self.frontmatter.lines_mut();
+                    let at = at.min(lines.len());
+                    lines.splice(at..at, [format!("{RULES}:{eol}"), item]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes the rule with exactly this text from the board's list, or the lane `lane`'s.
+    /// Removing the last rule removes the `rules:` line too. Returns whether it was found.
+    ///
+    /// # Errors
+    /// Unknown lane.
+    pub fn remove_rule(&mut self, lane: Option<&str>, text: &str) -> Result<bool, BoardError> {
+        // (header index, index after the list, item prefix)
+        let (header, end, prefix) = match lane {
+            Some(id) => {
+                let lane = self.find_item(LANES, id)?;
+                match lane.rules_at {
+                    Some(header) => (header, lane.rules_end, LANE_RULE_ITEM_PREFIX),
+                    None => return Ok(false),
+                }
+            }
+            None => match self.block(RULES) {
+                Some((header, end)) => (header, end, RULE_ITEM_PREFIX),
+                None => return Ok(false),
+            },
+        };
+        let lines = self.frontmatter.lines_mut();
+        let found = (header + 1..end).find(|&i| {
+            lines
+                .get(i)
+                .and_then(|l| rule_value(strip_eol(l), prefix))
+                .is_some_and(|v| v == text)
+        });
+        let Some(at) = found else {
+            return Ok(false);
+        };
+        lines.remove(at);
+        if end == header + 2 {
+            lines.remove(header);
+        }
+        Ok(true)
     }
 
     fn add_item(
@@ -432,12 +529,34 @@ fn item_key(text: &str, first: bool) -> Option<(&str, &str)> {
     key_line(rest)
 }
 
+/// Index of the item's last non-blank line (its first line when all others are blank).
+fn last_content_line(lines: &[String], item: &Column) -> usize {
+    (item.start..item.end)
+        .rev()
+        .find(|&i| {
+            lines
+                .get(i)
+                .is_some_and(|l| !strip_eol(l).trim().is_empty())
+        })
+        .unwrap_or(item.start)
+}
+
+/// The value of a rule item line (`prefix` then the value); `None` when the line is no item
+/// or its value is empty or malformed.
+fn rule_value(text: &str, prefix: &str) -> Option<String> {
+    let value = parse_value(text.strip_prefix(prefix)?).ok()?;
+    Some(value).filter(|v| !v.is_empty())
+}
+
 fn parse_item(lines: &[String], start: usize, end: usize) -> Column {
     let mut column = Column {
         id: None,
         name: None,
         color: None,
         color_at: None,
+        rules: Vec::new(),
+        rules_at: None,
+        rules_end: start,
         errors: Vec::new(),
         start,
         end,
@@ -458,6 +577,19 @@ fn parse_item(lines: &[String], start: usize, end: usize) -> Column {
                 match parse_value(rest) {
                     Ok(v) => column.color = Some(v).filter(|v| !v.is_empty()),
                     Err(e) => column.errors.push(("color", e)),
+                }
+            }
+            Some((RULES, rest)) if column.rules_at.is_none() && rest.trim().is_empty() => {
+                column.rules_at = Some(i);
+                column.rules_end = i + 1;
+                while let Some(item) = lines
+                    .get(column.rules_end)
+                    .filter(|_| column.rules_end < end)
+                    .map(|l| strip_eol(l))
+                    .filter(|t| t.starts_with(LANE_RULE_INDENT))
+                {
+                    column.rules.extend(rule_value(item, LANE_RULE_ITEM_PREFIX));
+                    column.rules_end += 1;
                 }
             }
             _ => {}
