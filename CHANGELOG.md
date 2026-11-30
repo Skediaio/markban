@@ -6,6 +6,8 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+## [0.5.1] - 2026-11-30
+
 ### Fixed
 
 - Viewer: lane cells now take their lane's colour (the class was written literally, so cells stayed neutral).
@@ -70,6 +72,7 @@ First release.
 - Packages: `@markban/core` (WASM), `remark-markban`, `@markban/svelte` with a Vite plugin.
 - Release binaries for Linux, macOS and Windows and a one-line install for the CLI and the agent skill.
 
+[0.5.1]: https://github.com/Skediaio/markban/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/Skediaio/markban/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Skediaio/markban/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Skediaio/markban/compare/v0.2.0...v0.3.0
