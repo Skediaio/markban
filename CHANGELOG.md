@@ -6,6 +6,10 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Changed
+
+- Viewer: headings inside a card are section-sized, so they stay below the dialog title.
+
 ## [0.7.2] - 2026-11-30
 
 ### Fixed

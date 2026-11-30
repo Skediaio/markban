@@ -343,6 +343,10 @@ p.error { margin-top: 0; }
 .close:hover, .close:focus-visible { background: var(--column); outline: none; }
 
 .markdown { overflow-wrap: anywhere; }
+/* Headings inside a card stay below the dialog title: section labels, not page titles. */
+.markdown h1, .markdown h2 { font-size: 1.05rem; font-weight: 650; margin: 1.4em 0 0.4em; }
+.markdown h3, .markdown h4, .markdown h5, .markdown h6 { font-size: 0.95rem; font-weight: 600; margin: 1.2em 0 0.3em; }
+.markdown > :first-child { margin-top: 0; }
 .markdown a { color: var(--accent); }
 .markdown pre { overflow-x: auto; background: var(--code-bg); border: 1px solid var(--border); padding: 12px 14px; border-radius: 8px; }
 .markdown code { font-family: ui-monospace, monospace; font-size: 0.9em; }
