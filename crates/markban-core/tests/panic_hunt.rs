@@ -177,11 +177,12 @@ fn command() -> impl Strategy<Value = Command> {
         (text(), opt()).prop_map(|(lane, move_to)| Command::LaneRemove { lane, move_to }),
         (text(), opt()).prop_map(|(text, lane)| Command::RuleAdd { text, lane }),
         (text(), opt()).prop_map(|(text, lane)| Command::RuleRemove { text, lane }),
-        (text(), opt(), opt(), any::<bool>(), opt(), opt()).prop_map(
-            |(title, body, id, top, before, after)| Command::DocAdd {
+        (text(), opt(), opt(), opt(), any::<bool>(), opt(), opt()).prop_map(
+            |(title, body, id, parent, top, before, after)| Command::DocAdd {
                 title,
                 body,
                 id,
+                parent,
                 top,
                 before,
                 after
@@ -196,14 +197,17 @@ fn command() -> impl Strategy<Value = Command> {
                 if_unchanged,
             }
         }),
-        (text(), any::<bool>(), opt(), opt()).prop_map(|(id, top, before, after)| {
-            Command::DocMove {
-                id,
-                top,
-                before,
-                after,
+        (text(), opt(), any::<bool>(), opt(), opt()).prop_map(
+            |(id, parent, top, before, after)| {
+                Command::DocMove {
+                    id,
+                    parent,
+                    top,
+                    before,
+                    after,
+                }
             }
-        }),
+        ),
         text().prop_map(|id| Command::DocRemove { id }),
     ]
 }

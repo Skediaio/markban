@@ -77,6 +77,12 @@ pub struct DocSummary {
     pub id: String,
     /// The doc's `title`, the id when it has none.
     pub title: String,
+    /// The id of the doc this one is nested under; omitted for a top-level doc.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// How deep the doc is nested: 0 for a top-level doc.
+    #[serde(default)]
+    pub depth: usize,
     /// The first body line that is not empty and not a heading, trimmed and cut to
     /// [`EXCERPT_MAX`] characters (with a trailing `…`); empty when there is none.
     pub excerpt: String,
@@ -124,11 +130,27 @@ pub struct Reference {
     pub archived: bool,
 }
 
+/// A doc named by id and title, in a breadcrumb or a list of child docs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocRef {
+    pub id: String,
+    pub title: String,
+}
+
 /// One doc in full.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocDetail {
     pub id: String,
     pub title: String,
+    /// The id of the doc this one is nested under; omitted for a top-level doc.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// The docs above this one, root first; omitted for a top-level doc.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ancestors: Vec<DocRef>,
+    /// The docs nested directly under this one, in sibling order; omitted when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<DocRef>,
     /// The text after the frontmatter, without the leading blank line and trailing newlines.
     pub body: String,
     /// Lower-case hex SHA-256 of the doc file; pass it as `doc.edit`'s `if_unchanged`.
@@ -262,11 +284,25 @@ pub fn doc(board: &Board, id: &str) -> Option<DocDetail> {
     Some(DocDetail {
         id: id.to_string(),
         title: title_of(file),
+        parent: board.doc_parent(id).map(str::to_string),
+        ancestors: doc_refs(board, board.doc_ancestors(id)),
+        children: doc_refs(board, board.doc_children(id)),
         body: body_text(file).to_string(),
         sha256: crate::sha256_hex(&file.to_bytes()),
         references,
         referenced_in: backlinks(board, RefKind::Doc, id),
     })
+}
+
+/// The docs `ids` as id and title.
+fn doc_refs(board: &Board, ids: Vec<&str>) -> Vec<DocRef> {
+    ids.into_iter()
+        .filter_map(|id| board.docs.get(id))
+        .map(|doc| DocRef {
+            id: doc.id.clone(),
+            title: title_of(doc),
+        })
+        .collect()
 }
 
 /// Columns `(id, name)`, lanes `(id, name)` and the lanes' resolved colours, as the view uses.
@@ -550,12 +586,14 @@ fn build(board: &Board, include_archived: bool) -> BoardView {
         unsorted,
         archived,
         docs: board
-            .docs_in_order()
+            .docs_tree()
             .into_iter()
-            .filter_map(|(id, _)| board.docs.get(id))
-            .map(|doc| DocSummary {
+            .filter_map(|(id, _, depth)| Some((board.docs.get(id)?, depth)))
+            .map(|(doc, depth)| DocSummary {
                 id: doc.id.clone(),
                 title: title_of(doc),
+                parent: board.doc_parent(&doc.id).map(str::to_string),
+                depth,
                 excerpt: excerpt(doc),
             })
             .collect(),

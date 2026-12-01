@@ -722,6 +722,17 @@ button.history-row:hover, button.history-row:focus-visible { background: var(--c
   letter-spacing: 0.05em;
   color: var(--muted);
 }
+.doc-node { margin-left: calc(var(--depth, 0) * 16px); }
+.doc-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 8px; font-size: 14px; }
+.doc-crumb { background: none; border: 0; padding: 2px 4px; border-radius: 4px; color: var(--accent); font: inherit; cursor: pointer; }
+.doc-crumb:hover, .doc-crumb:focus-visible { text-decoration: underline; outline: none; }
+.doc-crumb-sep { color: var(--muted); }
+.doc-children { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border); }
+.doc-children h3 { margin: 0 0 8px; font-size: 14px; color: var(--muted); font-weight: 600; }
+.doc-children ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.doc-child { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; padding: 4px 0; color: var(--accent); font: inherit; cursor: pointer; text-align: left; }
+.doc-child:hover, .doc-child:focus-visible { text-decoration: underline; outline: none; }
+.doc-child .icon { color: var(--muted); }
 .doc-item {
   display: block;
   width: 100%;

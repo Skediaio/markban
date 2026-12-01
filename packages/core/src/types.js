@@ -56,6 +56,8 @@
  * @typedef {object} DocSummary
  * @property {string} id
  * @property {string} title The doc's title, its id when it has none.
+ * @property {string} [parent] Id of the doc this one is nested under; absent for a top-level doc.
+ * @property {number} depth Nesting depth: 0 for a top-level doc.
  * @property {string} excerpt First body line that is no heading, cut to 140 characters; may be empty.
  */
 
@@ -79,10 +81,20 @@
  */
 
 /**
+ * A doc named by id and title, in a breadcrumb or a list of child docs.
+ * @typedef {object} DocRef
+ * @property {string} id
+ * @property {string} title
+ */
+
+/**
  * What `markban doc <id> --json` prints.
  * @typedef {object} DocDetail
  * @property {string} id
  * @property {string} title
+ * @property {string} [parent] Id of the doc this one is nested under; absent for a top-level doc.
+ * @property {DocRef[]} [ancestors] The docs above this one, root first; absent for a top-level doc.
+ * @property {DocRef[]} [children] The docs directly under this one, in sibling order; absent when none.
  * @property {string} body Markdown after the frontmatter.
  * @property {string} sha256 Pass as `doc.edit`'s `if_unchanged`.
  * @property {Reference[]} references What the doc links to, in order of first appearance.

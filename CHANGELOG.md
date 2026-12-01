@@ -6,6 +6,15 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Added
+
+- Nested docs: an optional `parent: <doc id>` key nests a doc under another, to any depth (files stay flat in
+  `docs/`). The docs list is a tree; `order` sorts siblings. `doc.add` and `doc.move` take `parent` (`""` moves to top
+  level), `doc.remove` refuses a doc with child docs, warning `W009` for a missing, self or cyclic `parent`. CLI:
+  `markban docs` indents children, `markban doc <id>` prints `Path:` and `Children:`, `doc add --parent`,
+  `doc mv --parent | --root`. Viewer: the Docs list is an indented tree, with a breadcrumb above the doc title and a
+  "Pages" list of child docs under the body. Format version stays 0.1.
+
 ## [0.10.0] - 2026-11-30
 
 ### Added

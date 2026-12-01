@@ -34,6 +34,7 @@ Iteration 1: agents run a board through `markban`, people watch it in a read-onl
 | 20 | Swimlanes: `lanes:` in `board.md`, `lane:` on cards, `W004`, `lane.*` commands, CLI, viewer rows | Done 2026-11-30 (v0.4.0); `@markban/svelte` does not draw lanes yet |
 | 21 | Board and lane rules: `rules:` in `board.md`, `rule.add`/`rule.remove`, `markban about`, hint at the end of `ls` | Done 2026-11-30; the viewer does not show them yet, `check` does not warn about them |
 | 22 | Board docs: `docs/<id>.md`, links to cards, W007/W008, `doc.*` commands, `markban docs`/`doc`, viewer Docs view | Done 2026-11-30 (open: `@markban/svelte` and `remark-markban` do not render docs yet; viewer History does not list doc changes) |
+| 23 | Nested docs: `parent:` on a doc, W009, `parent` on `doc.add`/`doc.move`, tree in `markban docs`/`doc`, viewer tree, breadcrumb and Pages list | Done 2026-12-01 (open: visual sweep of the viewer before deploy) |
 
 ## Open
 

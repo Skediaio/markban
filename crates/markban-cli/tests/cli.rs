@@ -1059,3 +1059,82 @@ fn docs_list_show_search_and_the_ls_hint() {
     assert_eq!(ok(dir.path(), &["doc", "rm", "glossary"]), "glossary\n");
     assert_eq!(mb(dir.path(), &["doc"]).code, 2);
 }
+
+#[test]
+fn nested_docs_list_show_add_and_move() {
+    let dir = init_board();
+    ok(dir.path(), &["doc", "add", "Order module", "--id", "order"]);
+    ok(
+        dir.path(),
+        &[
+            "doc",
+            "add",
+            "Order cart",
+            "--parent",
+            "order",
+            "-d",
+            "Cart text.",
+        ],
+    );
+    ok(
+        dir.path(),
+        &["doc", "add", "Order lines", "--parent", "order", "--top"],
+    );
+    ok(dir.path(), &["doc", "add", "Glossary"]);
+    assert_eq!(
+        ok(dir.path(), &["docs"]),
+        "order  Order module\n  order-lines  Order lines\n  order-cart  Order cart\nglossary  Glossary\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["doc", "order-cart"]),
+        "order-cart  Order cart\nPath: Order module \u{203a} Order cart\n\nCart text.\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["doc", "order"]),
+        "order  Order module\n\nChildren:\norder-lines  Order lines\norder-cart  Order cart\n"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&ok(dir.path(), &["doc", "order-cart", "--json"])).unwrap();
+    assert_eq!(json["parent"], "order");
+    assert_eq!(json["ancestors"][0]["id"], "order");
+    // Move under another doc, back to the root, and the errors.
+    assert_eq!(
+        ok(
+            dir.path(),
+            &["doc", "mv", "glossary", "--parent", "order-cart"]
+        ),
+        "glossary\n"
+    );
+    assert_eq!(
+        ok(dir.path(), &["docs"]),
+        "order  Order module\n  order-lines  Order lines\n  order-cart  Order cart\n    glossary  Glossary\n"
+    );
+    let cycle = mb(dir.path(), &["doc", "mv", "order", "--parent", "glossary"]);
+    assert_eq!(cycle.code, 1);
+    assert!(
+        cycle.stderr.contains("would make a cycle"),
+        "{}",
+        cycle.stderr
+    );
+    let busy = mb(dir.path(), &["doc", "rm", "order"]);
+    assert_eq!(busy.code, 1);
+    assert!(
+        busy.stderr.contains("still has child docs"),
+        "{}",
+        busy.stderr
+    );
+    assert_eq!(mb(dir.path(), &["doc", "mv", "order"]).code, 1);
+    assert_eq!(
+        mb(
+            dir.path(),
+            &["doc", "mv", "glossary", "--root", "--parent", "order"]
+        )
+        .code,
+        2
+    );
+    ok(dir.path(), &["doc", "mv", "glossary", "--root", "--top"]);
+    assert_eq!(
+        ok(dir.path(), &["docs"]),
+        "glossary  Glossary\norder  Order module\n  order-lines  Order lines\n  order-cart  Order cart\n"
+    );
+}

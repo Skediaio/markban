@@ -846,6 +846,8 @@ pub fn load_doc(dir: &Path, id: &str) -> Result<DocDetail, String> {
     Ok(DocDetail {
         id: doc.id,
         title: doc.title,
+        ancestors: doc.ancestors,
+        children: doc.children,
         html: render_with_links(&doc.body, &LinkIndex::new(&board), "docs", true),
     })
 }

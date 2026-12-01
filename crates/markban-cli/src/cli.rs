@@ -363,6 +363,9 @@ pub enum DocCmd {
         /// Doc id (default: derived from the title).
         #[arg(long)]
         id: Option<String>,
+        /// Nest the doc under this doc (default: top level).
+        #[arg(long, value_name = "ID")]
+        parent: Option<String>,
         #[command(flatten)]
         position: DocPosition,
     },
@@ -381,9 +384,15 @@ pub enum DocCmd {
         #[arg(long, value_name = "SHA256")]
         if_unchanged: Option<String>,
     },
-    /// Move a doc in the docs list.
+    /// Move a doc among its siblings, or under another doc (`--parent`) or to top level (`--root`).
     Mv {
         id: String,
+        /// Nest the doc under this doc.
+        #[arg(long, value_name = "ID", conflicts_with = "root")]
+        parent: Option<String>,
+        /// Move the doc to top level.
+        #[arg(long)]
+        root: bool,
         #[command(flatten)]
         position: DocPosition,
     },
@@ -391,7 +400,7 @@ pub enum DocCmd {
     Rm { id: String },
 }
 
-/// Where a doc goes in the docs list; default is the end.
+/// Where a doc goes among its siblings; default is the end.
 #[derive(Debug, Args)]
 pub struct DocPosition {
     /// Put the doc at the top.

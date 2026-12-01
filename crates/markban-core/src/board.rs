@@ -758,13 +758,44 @@ impl Board {
                 .any(|t| t.eq_ignore_ascii_case(&file))
     }
 
-    /// The doc ids in docs-list order (spec section 10): docs with a valid `order` ascending,
-    /// ties by id, then docs without one by id; each with its valid `order`.
+    /// The doc ids in docs-list order (spec section 10): the doc tree, depth-first. Siblings
+    /// (docs with the same parent) come with a valid `order` ascending, ties by id, then those
+    /// without one by id; each id comes with its valid `order`.
     #[must_use]
     pub fn docs_in_order(&self) -> Vec<(&str, Option<Decimal>)> {
+        self.docs_tree()
+            .into_iter()
+            .map(|(id, order, _)| (id, order))
+            .collect()
+    }
+
+    /// [`Board::docs_in_order`] with each doc's depth in the tree (0 for top level).
+    #[must_use]
+    pub fn docs_tree(&self) -> Vec<(&str, Option<Decimal>, usize)> {
+        let mut out = Vec::with_capacity(self.docs.len());
+        let mut stack: Vec<(&str, Option<Decimal>, usize)> = self
+            .doc_siblings(None)
+            .into_iter()
+            .rev()
+            .map(|(id, order)| (id, order, 0))
+            .collect();
+        while let Some((id, order, depth)) = stack.pop() {
+            out.push((id, order, depth));
+            for (child, child_order) in self.doc_siblings(Some(id)).into_iter().rev() {
+                stack.push((child, child_order, depth.saturating_add(1)));
+            }
+        }
+        out
+    }
+
+    /// The docs whose effective parent is `parent` (`None`: top level), in sibling order, each
+    /// with its valid `order`.
+    #[must_use]
+    pub fn doc_siblings(&self, parent: Option<&str>) -> Vec<(&str, Option<Decimal>)> {
         let mut docs: Vec<(&str, Option<Decimal>)> = self
             .docs
             .iter()
+            .filter(|(id, _)| self.doc_parent(id) == parent)
             .map(|(id, doc)| {
                 let order = doc
                     .get("order")
@@ -780,6 +811,60 @@ impl Board {
             (None, None) => a.0.cmp(b.0),
         });
         docs
+    }
+
+    /// The existing doc that the `parent` key of `id` names (it may be `id` itself or part of a
+    /// cycle); `None` for no key, an unreadable one, or a doc that does not exist.
+    fn doc_parent_named(&self, id: &str) -> Option<&str> {
+        let raw = self.docs.get(id)?.get("parent")?.ok()?;
+        self.docs.get_key_value(&raw).map(|(key, _)| key.as_str())
+    }
+
+    /// The effective parent of a doc: its `parent` when that names another existing doc and the
+    /// chain does not lead back to the doc; `None` for a top-level doc and for a `parent` that is
+    /// missing, the doc itself or part of a cycle (all W009).
+    #[must_use]
+    pub fn doc_parent(&self, id: &str) -> Option<&str> {
+        let parent = self.doc_parent_named(id)?;
+        if parent == id {
+            return None;
+        }
+        // Follow the chain; a doc in a cycle comes back to itself.
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut at = parent;
+        while seen.insert(at) {
+            match self.doc_parent_named(at) {
+                Some(next) if next == id => return None,
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        Some(parent)
+    }
+
+    /// The child docs of `id`, in sibling order.
+    #[must_use]
+    pub fn doc_children(&self, id: &str) -> Vec<&str> {
+        self.doc_siblings(Some(id))
+            .into_iter()
+            .map(|(child, _)| child)
+            .collect()
+    }
+
+    /// The ancestors of `id`, root first, without `id` itself.
+    #[must_use]
+    pub fn doc_ancestors(&self, id: &str) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut at = id;
+        while let Some(parent) = self.doc_parent(at) {
+            if out.contains(&parent) {
+                break;
+            }
+            out.push(parent);
+            at = parent;
+        }
+        out.reverse();
+        out
     }
 
     /// Whether a card with this exact id exists, or an unreadable file of that name does.

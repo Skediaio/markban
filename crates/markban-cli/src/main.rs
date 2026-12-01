@@ -532,11 +532,13 @@ fn doc_command(doc: DocCmd) -> Result<Command, Fail> {
             title,
             body,
             id,
+            parent,
             position: DocPosition { top, before, after },
         } => Command::DocAdd {
             title,
             body: text_arg(body)?,
             id,
+            parent,
             top,
             before,
             after,
@@ -556,9 +558,12 @@ fn doc_command(doc: DocCmd) -> Result<Command, Fail> {
         },
         DocCmd::Mv {
             id,
+            parent,
+            root,
             position: DocPosition { top, before, after },
         } => Command::DocMove {
             id,
+            parent: if root { Some(String::new()) } else { parent },
             top,
             before,
             after,
@@ -810,7 +815,12 @@ fn docs(board_view: &BoardView, json: bool) -> Result<(), Fail> {
     }
     let mut out = String::new();
     for doc in &board_view.docs {
-        out.push_str(&format!("{}  {}\n", doc.id, doc.title));
+        out.push_str(&format!(
+            "{}{}  {}\n",
+            "  ".repeat(doc.depth),
+            doc.id,
+            doc.title
+        ));
     }
     emit(&out);
     Ok(())
@@ -822,10 +832,25 @@ fn show_doc(doc: &DocDetail, json: bool) -> Result<(), Fail> {
         return Ok(());
     }
     let mut out = format!("{}  {}\n", doc.id, doc.title);
+    if !doc.ancestors.is_empty() {
+        let path: Vec<&str> = doc
+            .ancestors
+            .iter()
+            .map(|a| a.title.as_str())
+            .chain(std::iter::once(doc.title.as_str()))
+            .collect();
+        out.push_str(&format!("Path: {}\n", path.join(" \u{203a} ")));
+    }
     if !doc.body.is_empty() {
         out.push('\n');
         out.push_str(&doc.body);
         out.push('\n');
+    }
+    if !doc.children.is_empty() {
+        out.push_str("\nChildren:\n");
+        for child in &doc.children {
+            out.push_str(&format!("{}  {}\n", child.id, child.title));
+        }
     }
     push_backlinks(&mut out, &doc.referenced_in);
     emit(&out);

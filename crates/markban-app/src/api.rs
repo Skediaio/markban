@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 use markban_core::search::SearchResults;
-use markban_core::view::{Backlink, BoardView};
+use markban_core::view::{Backlink, BoardView, DocRef};
 use serde::{Deserialize, Serialize};
 
 /// One card with its description rendered to sanitised HTML.
@@ -31,6 +31,10 @@ pub struct CardDetail {
 pub struct DocDetail {
     pub id: String,
     pub title: String,
+    /// The docs above this one, root first; empty for a top-level doc.
+    pub ancestors: Vec<DocRef>,
+    /// The docs nested directly under this one, in sibling order.
+    pub children: Vec<DocRef>,
     pub html: String,
 }
 

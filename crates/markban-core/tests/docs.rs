@@ -1096,3 +1096,267 @@ fn doc_detail_omits_empty_references_and_backlinks() {
     let round: view::DocDetail = serde_json::from_str(&json).unwrap();
     assert_eq!(round, doc(&b, "lonely").unwrap());
 }
+
+// ---- nested docs (`parent`) ----
+
+fn tree_board() -> Board {
+    board(
+        &[],
+        &[
+            ("scope.md", "---\ntitle: Scope\norder: 1\n---\n"),
+            (
+                "cart.md",
+                "---\ntitle: Cart\nparent: scope\norder: 2\n---\n\nCart body.\n",
+            ),
+            (
+                "lines.md",
+                "---\ntitle: Lines\nparent: scope\norder: 1\n---\n",
+            ),
+            ("deep.md", "---\ntitle: Deep\nparent: lines\n---\n"),
+            ("rules.md", "---\ntitle: Rules\norder: 2\n---\n"),
+        ],
+    )
+}
+
+fn depths(board: &Board) -> Vec<(String, usize)> {
+    board_view(board)
+        .docs
+        .into_iter()
+        .map(|d| (d.id, d.depth))
+        .collect()
+}
+
+#[test]
+fn docs_list_is_a_depth_first_tree_with_siblings_by_order() {
+    let b = tree_board();
+    assert_eq!(doc_ids(&b), ["scope", "lines", "deep", "cart", "rules"]);
+    let d: Vec<_> = depths(&b).into_iter().map(|(_, d)| d).collect();
+    assert_eq!(d, [0, 1, 2, 1, 0]);
+    let v = board_view(&b);
+    assert_eq!(v.docs[1].parent.as_deref(), Some("scope"));
+    assert_eq!(v.docs[0].parent, None);
+    assert_eq!(b.doc_children("scope"), ["lines", "cart"]);
+    assert_eq!(b.doc_ancestors("deep"), ["scope", "lines"]);
+    assert!(codes(&b).iter().all(|(c, ..)| *c != Code::W009));
+}
+
+#[test]
+fn doc_detail_has_parent_ancestors_and_children() {
+    let b = tree_board();
+    let d = doc(&b, "deep").unwrap();
+    assert_eq!(d.parent.as_deref(), Some("lines"));
+    let ids = |v: &[view::DocRef]| v.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&d.ancestors), ["scope", "lines"]);
+    assert_eq!(d.ancestors[0].title, "Scope");
+    assert!(d.children.is_empty());
+    let s = doc(&b, "scope").unwrap();
+    assert_eq!(s.parent, None);
+    assert_eq!(ids(&s.children), ["lines", "cart"]);
+    let json = serde_json::to_string(&doc(&b, "rules").unwrap()).unwrap();
+    assert!(!json.contains("parent") && !json.contains("ancestors") && !json.contains("children"));
+}
+
+#[test]
+fn w009_for_missing_self_and_cyclic_parents_and_the_doc_goes_top_level() {
+    let b = board(
+        &[],
+        &[
+            ("missing.md", "---\ntitle: M\nparent: nope\n---\n"),
+            ("selfie.md", "---\ntitle: S\nparent: selfie\n---\n"),
+            ("a.md", "---\ntitle: A\nparent: b\n---\n"),
+            ("b.md", "---\ntitle: B\nparent: a\n---\n"),
+            ("tail.md", "---\ntitle: T\nparent: a\n---\n"),
+            ("fine.md", "---\ntitle: F\n---\n"),
+        ],
+    );
+    let warned: Vec<_> = codes(&b)
+        .into_iter()
+        .filter(|(c, ..)| *c == Code::W009)
+        .map(|(_, f, l)| (f, l))
+        .collect();
+    assert_eq!(
+        warned,
+        [
+            ("docs/a.md".to_string(), Some(3)),
+            ("docs/b.md".to_string(), Some(3)),
+            ("docs/missing.md".to_string(), Some(3)),
+            ("docs/selfie.md".to_string(), Some(3)),
+        ]
+    );
+    assert!(
+        markban_core::check(&b)
+            .iter()
+            .all(|d| d.severity == Severity::Warning)
+    );
+    let v = board_view(&b);
+    assert_eq!(
+        v.docs
+            .iter()
+            .map(|d| (d.id.as_str(), d.depth))
+            .collect::<Vec<_>>(),
+        [
+            ("a", 0),
+            ("tail", 1),
+            ("b", 0),
+            ("fine", 0),
+            ("missing", 0),
+            ("selfie", 0)
+        ]
+    );
+    assert!(
+        markban_core::check(&b)
+            .iter()
+            .all(|d| !d.message.contains('\n'))
+    );
+}
+
+#[test]
+fn doc_add_with_parent_positions_among_siblings() {
+    let mut b = tree_board();
+    let id = run_cmds(
+        &mut b,
+        &[r#"{"cmd":"doc.add","title":"Totals","parent":"scope"}"#],
+    );
+    assert_eq!(id, ["totals"]);
+    assert_eq!(
+        doc_ids(&b),
+        ["scope", "lines", "deep", "cart", "totals", "rules"]
+    );
+    assert!(
+        b.docs["totals"]
+            .to_bytes()
+            .starts_with(b"---\ntitle: Totals\nparent: scope\norder: ")
+    );
+    run_cmds(
+        &mut b,
+        &[r#"{"cmd":"doc.add","title":"First","parent":"scope","top":true}"#],
+    );
+    assert_eq!(
+        b.doc_children("scope"),
+        ["first", "lines", "cart", "totals"]
+    );
+    run_cmds(
+        &mut b,
+        &[r#"{"cmd":"doc.add","title":"Mid","parent":"scope","after":"lines"}"#],
+    );
+    assert_eq!(
+        b.doc_children("scope"),
+        ["first", "lines", "mid", "cart", "totals"]
+    );
+    // An empty parent is top level.
+    run_cmds(&mut b, &[r#"{"cmd":"doc.add","title":"Top","parent":""}"#]);
+    assert_eq!(b.doc_parent("top"), None);
+    assert!(!b.docs["top"].to_bytes().windows(6).any(|w| w == b"parent"));
+}
+
+#[test]
+fn doc_add_with_a_bad_parent_or_anchor_is_refused() {
+    let mut b = tree_board();
+    let err = refused(&mut b, r#"{"cmd":"doc.add","title":"X","parent":"nope"}"#);
+    assert!(err.contains("no doc 'nope'"), "{err}");
+    let err = refused(
+        &mut b,
+        r#"{"cmd":"doc.add","title":"X","parent":"scope","after":"rules"}"#,
+    );
+    assert!(
+        err.contains("anchor doc 'rules' is not under 'scope'"),
+        "{err}"
+    );
+    let err = refused(&mut b, r#"{"cmd":"doc.add","title":"X","after":"cart"}"#);
+    assert!(
+        err.contains("anchor doc 'cart' is not at top level"),
+        "{err}"
+    );
+}
+
+#[test]
+fn doc_move_changes_parent_and_positions_among_new_siblings() {
+    let mut b = tree_board();
+    run_cmds(
+        &mut b,
+        &[r#"{"cmd":"doc.move","id":"rules","parent":"scope"}"#],
+    );
+    assert_eq!(b.doc_children("scope"), ["lines", "cart", "rules"]);
+    run_cmds(
+        &mut b,
+        &[r#"{"cmd":"doc.move","id":"rules","parent":"scope","top":true}"#],
+    );
+    assert_eq!(b.doc_children("scope"), ["rules", "lines", "cart"]);
+    // Positions alone keep the parent.
+    run_cmds(
+        &mut b,
+        &[r#"{"cmd":"doc.move","id":"cart","before":"lines"}"#],
+    );
+    assert_eq!(b.doc_children("scope"), ["rules", "cart", "lines"]);
+    // Back to top level.
+    run_cmds(&mut b, &[r#"{"cmd":"doc.move","id":"deep","parent":""}"#]);
+    assert_eq!(b.doc_parent("deep"), None);
+    assert!(!b.docs["deep"].to_bytes().windows(6).any(|w| w == b"parent"));
+    run_cmds(
+        &mut b,
+        &[r#"{"cmd":"doc.move","id":"deep","parent":"","before":"scope"}"#],
+    );
+    assert_eq!(doc_ids(&b)[0], "deep");
+    assert!(codes(&b).iter().all(|(c, ..)| *c != Code::W009));
+}
+
+#[test]
+fn doc_move_refuses_a_cycle_a_missing_parent_and_a_foreign_anchor() {
+    let mut b = tree_board();
+    for parent in ["scope", "lines", "deep"] {
+        let json = format!(r#"{{"cmd":"doc.move","id":"scope","parent":"{parent}"}}"#);
+        let err = refused(&mut b, &json);
+        assert!(err.contains("would make a cycle"), "{err}");
+    }
+    let err = refused(&mut b, r#"{"cmd":"doc.move","id":"lines","parent":"deep"}"#);
+    assert!(err.contains("would make a cycle"), "{err}");
+    let err = refused(&mut b, r#"{"cmd":"doc.move","id":"rules","parent":"nope"}"#);
+    assert!(err.contains("no doc 'nope'"), "{err}");
+    let err = refused(
+        &mut b,
+        r#"{"cmd":"doc.move","id":"rules","parent":"scope","after":"deep"}"#,
+    );
+    assert!(
+        err.contains("anchor doc 'deep' is not under 'scope'"),
+        "{err}"
+    );
+}
+
+#[test]
+fn doc_remove_refuses_a_doc_with_children() {
+    let mut b = tree_board();
+    let err = refused(&mut b, r#"{"cmd":"doc.remove","id":"scope"}"#);
+    assert!(
+        err.contains("still has child docs; move or remove them first: lines, cart"),
+        "{err}"
+    );
+    run_cmds(&mut b, &[r#"{"cmd":"doc.remove","id":"deep"}"#]);
+    run_cmds(&mut b, &[r#"{"cmd":"doc.remove","id":"cart"}"#]);
+    assert_eq!(doc_ids(&b), ["scope", "lines", "rules"]);
+}
+
+#[test]
+fn parent_round_trips_losslessly_and_edit_keeps_it() {
+    let crlf = "---\r\ntitle: Win\r\nparent: scope\r\nx-extra: 1\r\n---\r\n\r\nbody\r\n";
+    let mut b = board(
+        &[],
+        &[("scope.md", "---\ntitle: Scope\n---\n"), ("win.md", crlf)],
+    );
+    let files = b.files();
+    assert!(
+        files
+            .iter()
+            .any(|(p, bytes)| p == "docs/win.md" && bytes == crlf.as_bytes())
+    );
+    run_cmds(
+        &mut b,
+        &[r#"{"cmd":"doc.edit","id":"win","title":"Windows"}"#],
+    );
+    assert_eq!(b.doc_parent("win"), Some("scope"));
+    assert!(
+        b.docs["win"]
+            .to_bytes()
+            .windows(8)
+            .any(|w| w == b"x-extra:")
+    );
+}

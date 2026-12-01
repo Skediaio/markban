@@ -194,6 +194,7 @@ Warnings do not make a board invalid:
 | `W006` | Card `for` is not a lane of `board.md` (or the board has no `lanes`); the card counts as not for a lane. |
 | `W007` | A link in `board.md`, a card or a doc points into `cards/` or `docs/` at a card or doc that does not exist (§ 10). |
 | `W008` | A file or directory in `docs/` that is not `<id>.md`, a symbolic link, or a doc without frontmatter or `title` (it is listed by its id). |
+| `W009` | A doc's `parent` is not an existing doc, is the doc itself, or is part of a cycle; the doc counts as top level (§ 10). |
 
 A viewer shows cards with an unknown column in an extra "Unsorted" column and still renders the rest.
 
@@ -223,9 +224,9 @@ Column parameters accept an id or a name (case-insensitive). Positions are ancho
 | `lane.remove` | `lane`, `move_to?` (lane) |
 | `rule.add` | `text`, `lane?` (lane; default: the board's rules) |
 | `rule.remove` | `text`, `lane?` (lane; default: the board's rules) |
-| `doc.add` | `title`, `body?`, `id?`, position◊ |
+| `doc.add` | `title`, `body?`, `id?`, `parent?` (doc), position◊ |
 | `doc.edit` | `id`, `title?`, `body?`, `append?`, `if_unchanged?`‡ |
-| `doc.move` | `id`, position◊ |
+| `doc.move` | `id`, `parent?` (doc, or `""` for top level), position◊ |
 | `doc.remove` | `id` |
 
 † Position: one of `top: true`, `before: <card id>`, `after: <card id>`; default the end of the column.
@@ -245,8 +246,11 @@ lane stays as it is. `card.move` with only `lane` changes the lane and keeps the
 Lane parameters accept an id or a name. `lane.remove` counts archived cards like `column.remove`: with
 `move_to` they move to that lane, without it the command is refused with the counts.
 
-◊ Doc position: one of `top: true`, `before: <doc id>`, `after: <doc id>`; default the end of the docs list. It
-sets the doc's `order` exactly as card positions do within a column.
+◊ Doc position: one of `top: true`, `before: <doc id>`, `after: <doc id>`; default the end of its siblings (the docs
+with the same `parent`). It sets the doc's `order` exactly as card positions do within a column; an anchor with a
+different parent is refused. `doc.move` without a position but with `parent` puts the doc last under that parent.
+`doc.move` refuses a `parent` that is the doc or one of its child docs, and `doc.remove` refuses a doc that still has
+child docs.
 
 ‡ `if_unchanged`: the SHA-256 (64 hex digits) of the card (or doc) file as last read; `markban show --json` prints it as
 `sha256`. When the card changed since, the edit is refused as contention (exit code 3) and nothing is written.
@@ -284,11 +288,11 @@ markban lane add|rename|mv|rm|color ...
 markban about [-l Lane]         # the board's rules, then each lane's (or one lane's); read before changing cards
 markban rule add "text" [-l Lane]   # add a rule to the board, or to a lane
 markban rule rm "text" [-l Lane]    # remove the rule with exactly this text
-markban docs                    # every doc, one line each: <id>  <title>
-markban doc <id>                # one doc with its body
-markban doc add "Title" [-d "text"] [--top | --before <id> | --after <id>]
+markban docs                    # every doc as a tree, one line each, children indented two spaces: <id>  <title>
+markban doc <id>                # one doc with its body; `Path: A › B` when nested, `Children:` when it has any
+markban doc add "Title" [-d "text"] [--parent <id>] [--top | --before <id> | --after <id>]
 markban doc edit <id> [--title "..."] [-d "..." | --append "..."]
-markban doc mv <id> (--top | --before <id> | --after <id>)
+markban doc mv <id> (--top | --before <id> | --after <id> | --parent <id> | --root)
 markban doc rm <id>
 markban run < commands.jsonl    # many commands, all or nothing
 markban check
@@ -477,7 +481,12 @@ the self-service request.
 | Key | Required | Notes |
 |---|---|---|
 | `title` | yes | One line. Missing (or no frontmatter): `W008`, and the doc is listed by its id. |
-| `order` | no | Same syntax as a card's `order`. Sorts the docs list: docs with an `order` ascending, ties by id, then docs without `order` by id. An invalid `order` counts as missing. |
+| `parent` | no | The id of another doc this one is nested under (a page that refines it), to any depth. A `parent` that is missing, the doc itself or part of a cycle is `W009`, and the doc counts as top level (every doc in a cycle does). |
+| `order` | no | Same syntax as a card's `order`. Sorts a doc among its siblings (docs with the same `parent`): docs with an `order` ascending, ties by id, then docs without `order` by id. An invalid `order` counts as missing. |
+
+The docs list is the tree: top-level docs in that order, each followed depth-first by its children, which are
+sorted the same way. Files stay flat as `docs/<id>.md`; only `parent` nests, so moving a doc never renames a file
+or breaks a link.
 
 The file name without `.md` is the doc id, with the same rules as a card id (§ 4); doc ids and card ids are
 separate namespaces. Everything after the closing `---` is the body, free Markdown. Unknown keys are preserved.
@@ -503,8 +512,8 @@ label, images are dropped and emphasis and code markers are removed.
   the link (`Business rules › Refunds`).
 
 **Rules for writers.** Add a doc by creating `docs/<id>.md` (create `docs/` when missing). Edit its title or
-body in place; never rename a doc id. The ids `add`, `edit`, `mv`, `rm` and `help` are reserved: `markban doc <id>` reads
-them as subcommands, so `doc.add` never allocates them. Remove a doc by deleting its file; links to it then warn (`W007`). Record a
+body in place; never rename a doc id. Set `parent: <doc id>` to nest a doc; move it by editing `parent`, never by renaming it. The ids `add`, `edit`, `mv`, `rm` and `help` are reserved: `markban doc <id>` reads
+them as subcommands, so `doc.add` never allocates them. Remove a doc by deleting its file; links to it then warn (`W007`), and a child doc left behind warns (`W009`) and moves to top level. Record a
 rule or agreement in a doc, not in a card's chat or description, and link the cards that implement it.
 
 ## Reserved for later versions

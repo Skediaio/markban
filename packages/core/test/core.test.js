@@ -54,6 +54,27 @@ describe('API on in-memory files', () => {
     expect(spec?.referenced_in?.[0]).toMatchObject({ source_kind: 'doc', id: 'scope' });
   });
 
+  it('docs nest with parent: tree order, ancestors and children', () => {
+    const view = loadBoard(demo);
+    const nested = (view.docs ?? []).map((d) => [d.id, d.depth, d.parent]);
+    expect(nested).toEqual([
+      ['scope', 0, undefined],
+      ['scope-cards', 1, 'scope'],
+      ['scope-docs', 1, 'scope'],
+      ['scope-docs-links', 2, 'scope-docs'],
+      ['agreements', 0, undefined],
+    ]);
+    expect(doc(files, 'scope-docs-links')).toMatchObject({
+      parent: 'scope-docs',
+      ancestors: [
+        { id: 'scope', title: 'Scope' },
+        { id: 'scope-docs', title: 'Board docs' },
+      ],
+    });
+    expect(doc(files, 'scope')?.children?.map((c) => c.id)).toEqual(['scope-cards', 'scope-docs']);
+    expect(doc(files, 'agreements')?.ancestors).toBeUndefined();
+  });
+
   it('search finds docs', () => {
     expect(search(files, ['scope']).docs?.map((d) => d.id)).toContain('scope');
   });

@@ -197,6 +197,19 @@ Built with and for AI; everything is a command; the files are the truth; never c
 determinism; platform, not applications. Adopted as principles, without 3DCraft's process weight. See
 `AGENTS.md` § 3.
 
+### 2026-12-01: Docs nest with an optional `parent`, the files stay flat
+
+A scope doc needs pages under it that refine it (an *Order module* with *Order cart* and *Order lines*), to any depth.
+
+- **An optional `parent: <doc id>` key**; `docs/<id>.md` stays one flat directory. The tree is derived on read, never
+  stored elsewhere. `order` now sorts siblings; the docs list is the tree, depth-first.
+- **Subdirectories (`docs/order/cart.md`) were rejected**: moving a page would move its file, which breaks every
+  link to it, contradicts "never rename a doc id", and changes link resolution, ids and `W008`.
+- **A bad `parent` (missing, itself, a cycle) is warning `W009`** and the doc is listed at top level, like `W007` and
+  `W008`: a doc never makes a board invalid. The format stays 0.1 (older tools keep the key as an unknown one).
+- **`doc.move` and `doc.remove` guard the tree**: a doc cannot move under itself or a descendant, and a doc with
+  child docs cannot be removed until they are moved or removed.
+
 ## Open
 
 - None for iteration 1.

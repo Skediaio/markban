@@ -70,11 +70,11 @@ markban ls [<column>] [--lane <lane>] [--label <L>]   # a card in a lane ends wi
 markban search <term> [<term>…]     # find cards by content; all terms must match, archived included
 markban about [-l <lane>]         # the board's rules (and that lane's); read before changing cards
 markban rule add "text" [-l <lane>] | rule rm "text" [-l <lane>]   # one line per rule; rm by exact text
-markban docs                      # every doc, one line each: <id>  <title>
-markban doc <id> [--json]         # one doc, its body and where it is referenced
-markban doc add "Title" [-d "text" | -d -] [--top | --before <id> | --after <id>]
+markban docs                      # every doc as a tree, children indented: <id>  <title>
+markban doc <id> [--json]         # one doc, its body, `Path:`, `Children:` and where it is referenced
+markban doc add "Title" [-d "text" | -d -] [--parent <id>] [--top | --before <id> | --after <id>]
 markban doc edit <id> [--title "..."] [-d "..." | -d - | --append "..." | --append -] [--if-unchanged <sha256>]
-markban doc mv <id> (--top | --before <id> | --after <id>) | doc rm <id>
+markban doc mv <id> (--top | --before <id> | --after <id> | --parent <id> | --root) | doc rm <id>
 markban check                     # all diagnostics; exit 1 when the board has errors
 markban log -n 10                 # server mode only: who changed what
 ```
@@ -93,7 +93,8 @@ A doc (`docs/<id>.md`) holds what is true for the whole product: scope, business
 a glossary. Record a lasting rule or agreement in a doc, not in chat or in a card's description, and link the
 cards that implement it as `[title](../cards/<id>.md)` (from a card: `[title](../docs/<id>.md)`). `markban show
 <card>` and `markban doc <id>` end with `Referenced in:`; `search` also finds docs. Doc ids work like card ids
-(never rename). Local mode: `git add docs/` with the cards.
+(never rename). Nest a page under a scope doc with `--parent <id>` (or `parent: <id>` in the file); a doc with
+child docs cannot be removed. Local mode: `git add docs/` with the cards.
 
 ## 4. Many changes: `markban run`
 
@@ -109,7 +110,7 @@ EOF
 
 Command names: `card.add`, `card.move`, `card.edit`, `card.remove`, `card.archive`, `card.unarchive`,
 `column.add`, `column.rename`, `column.move`, `column.remove`, `lane.add`, `lane.rename`, `lane.move`,
-`lane.remove`, `lane.color`, `rule.add`, `rule.remove` (`text`, optional `lane`), `doc.add` (`title`, `body`), `doc.edit` (`body`, `append`), `doc.move`, `doc.remove` (`card.add` and `card.move` take `lane`; `""` clears it; `card.add` and `card.edit`
+`lane.remove`, `lane.color`, `rule.add`, `rule.remove` (`text`, optional `lane`), `doc.add` (`title`, `body`, `parent`), `doc.edit` (`body`, `append`), `doc.move` (`parent`, `""` = top level), `doc.remove` (`card.add` and `card.move` take `lane`; `""` clears it; `card.add` and `card.edit`
 take `labels` (array; empty clears) and `for` (lane; `""` clears)). On an error the output names the failing line;
 nothing was changed.
 

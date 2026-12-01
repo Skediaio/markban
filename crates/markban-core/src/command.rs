@@ -158,7 +158,8 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lane: Option<String>,
     },
-    /// Adds a doc (`docs/<id>.md`). Positions use doc ids and sort within the docs list.
+    /// Adds a doc (`docs/<id>.md`). Positions use doc ids and sort among the siblings (the docs
+    /// with the same `parent`).
     #[serde(rename = "doc.add")]
     DocAdd {
         title: String,
@@ -166,6 +167,9 @@ pub enum Command {
         body: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        /// The doc to nest the new doc under; top level when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
         #[serde(default, skip_serializing_if = "is_false")]
         top: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,6 +193,9 @@ pub enum Command {
     #[serde(rename = "doc.move")]
     DocMove {
         id: String,
+        /// The doc to nest under (`""` for top level); the current parent when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
         #[serde(default, skip_serializing_if = "is_false")]
         top: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -565,12 +572,20 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
             title,
             body,
             id,
+            parent,
             top,
             before,
             after,
         } => {
             let pos = position(*top, before.as_ref(), after.as_ref())?;
-            doc_add(board, title, body.as_deref(), id.as_deref(), pos)?
+            doc_add(
+                board,
+                title,
+                body.as_deref(),
+                id.as_deref(),
+                parent.as_deref().filter(|p| !p.is_empty()),
+                pos,
+            )?
         }
         Command::DocEdit {
             id,
@@ -593,17 +608,29 @@ fn apply_command(board: &mut Board, cmd: &Command) -> Result<Outcome, CommandErr
         }
         Command::DocMove {
             id,
+            parent,
             top,
             before,
             after,
         } => {
-            let pos = position(*top, before.as_ref(), after.as_ref())?.ok_or_else(|| {
-                CommandError::Invalid("nothing to do: give one of `top`, `before`, `after`".into())
-            })?;
-            doc_move(board, id, &pos)?;
+            let pos = position(*top, before.as_ref(), after.as_ref())?;
+            if pos.is_none() && parent.is_none() {
+                return Err(CommandError::Invalid(
+                    "nothing to do: give one of `top`, `before`, `after`, `parent`".into(),
+                ));
+            }
+            doc_move(board, id, parent.as_deref(), pos)?;
             id.clone()
         }
         Command::DocRemove { id } => {
+            let children = board.doc_children(id);
+            if !children.is_empty() {
+                return Err(CommandError::Invalid(format!(
+                    "doc '{}' still has child docs; move or remove them first: {}",
+                    flat(id),
+                    children.join(", ")
+                )));
+            }
             board
                 .docs
                 .remove(id)
@@ -1219,29 +1246,56 @@ fn card_edit(
 
 // ---- docs ----
 
-/// Docs except `exclude`, in docs-list order, with their valid order.
-fn doc_items(board: &Board, exclude: Option<&str>) -> Vec<(String, Option<Decimal>)> {
+/// The siblings under `parent` except `exclude`, in sibling order, with their valid order.
+fn doc_items(
+    board: &Board,
+    parent: Option<&str>,
+    exclude: Option<&str>,
+) -> Vec<(String, Option<Decimal>)> {
     board
-        .docs_in_order()
+        .doc_siblings(parent)
         .into_iter()
         .filter(|(id, _)| Some(*id) != exclude)
         .map(|(id, order)| (id.to_string(), order))
         .collect()
 }
 
-/// The order for doc `subject` at `pos` in the docs list.
+/// The order for doc `subject` at `pos` among the docs under `parent`.
 fn allocate_doc(
     board: &Board,
     subject: &str,
+    parent: Option<&str>,
     pos: &Position,
 ) -> Result<Option<Decimal>, CommandError> {
     allocate_in(
-        &doc_items(board, Some(subject)),
+        &doc_items(board, parent, Some(subject)),
         subject,
         pos,
-        |anchor| CommandError::UnknownDoc(flat(anchor)),
+        |anchor| {
+            if board.docs.contains_key(anchor) {
+                CommandError::Invalid(format!(
+                    "anchor doc '{}' is not {}; anchor on a doc with the same parent",
+                    flat(anchor),
+                    match parent {
+                        Some(p) => format!("under '{}'", flat(p)),
+                        None => "at top level".to_string(),
+                    }
+                ))
+            } else {
+                CommandError::UnknownDoc(flat(anchor))
+            }
+        },
         |anchor| CommandError::DocAnchorUnordered(anchor.to_string()),
     )
+}
+
+/// Checks that `parent` is an existing doc and returns its key.
+fn existing_parent<'a>(board: &'a Board, parent: &str) -> Result<&'a str, CommandError> {
+    board
+        .docs
+        .get_key_value(parent)
+        .map(|(key, _)| key.as_str())
+        .ok_or_else(|| CommandError::UnknownDoc(flat(parent)))
 }
 
 /// Doc ids `markban doc <id>` cannot show, because they are subcommand names.
@@ -1252,9 +1306,11 @@ fn doc_add(
     title: &str,
     body: Option<&str>,
     id: Option<&str>,
+    parent: Option<&str>,
     pos: Option<Position>,
 ) -> Result<String, CommandError> {
     one_line("title", title)?;
+    let parent = parent.map(|p| existing_parent(board, p)).transpose()?;
     let id = match id {
         Some(id) if !is_valid_id(id) || id.len() > MAX_ID_LEN => {
             return Err(CommandError::Invalid(format!(
@@ -1282,16 +1338,25 @@ fn doc_add(
             })?
         }
     };
-    let order = allocate_doc(board, &id, &pos.unwrap_or(Position::End))?;
+    let order = allocate_doc(board, &id, parent, &pos.unwrap_or(Position::End))?;
+    let parent = parent.map(str::to_string);
     let mut doc = CardFile::parse(&id, "---\n---\n");
     set(&mut doc, "title", title)?;
+    if let Some(parent) = &parent {
+        set(&mut doc, "parent", parent)?;
+    }
     set_order(&mut doc, order.as_ref())?;
     doc.body = body_of(body.unwrap_or(""), "\n");
     board.docs.insert(id.clone(), doc);
     Ok(id)
 }
 
-fn doc_move(board: &mut Board, id: &str, pos: &Position) -> Result<(), CommandError> {
+fn doc_move(
+    board: &mut Board,
+    id: &str,
+    parent: Option<&str>,
+    pos: Option<Position>,
+) -> Result<(), CommandError> {
     let doc = board
         .docs
         .get(id)
@@ -1299,11 +1364,38 @@ fn doc_move(board: &mut Board, id: &str, pos: &Position) -> Result<(), CommandEr
     if doc.frontmatter.is_none() {
         return Err(CommandError::DocBroken { id: id.to_string() });
     }
-    let order = allocate_doc(board, id, pos)?;
+    // `None`: keep the parent; `Some(None)`: top level; `Some(Some(p))`: under `p`.
+    let new_parent: Option<Option<String>> = match parent {
+        None => None,
+        Some("") => Some(None),
+        Some(p) => {
+            let key = existing_parent(board, p)?;
+            if key == id || board.doc_ancestors(key).contains(&id) {
+                return Err(CommandError::Invalid(format!(
+                    "cannot move doc '{}' under '{}': that is the doc itself or one of its child docs, which would make a cycle",
+                    flat(id),
+                    flat(p)
+                )));
+            }
+            Some(Some(key.to_string()))
+        }
+    };
+    let target: Option<String> = match &new_parent {
+        Some(p) => p.clone(),
+        None => board.doc_parent(id).map(str::to_string),
+    };
+    let order = allocate_doc(board, id, target.as_deref(), &pos.unwrap_or(Position::End))?;
     let doc = board
         .docs
         .get_mut(id)
         .ok_or_else(|| CommandError::UnknownDoc(flat(id)))?;
+    match new_parent {
+        Some(Some(p)) => set(doc, "parent", &p)?,
+        Some(None) => {
+            broken(doc)?.remove("parent");
+        }
+        None => {}
+    }
     set_order(doc, order.as_ref())
 }
 

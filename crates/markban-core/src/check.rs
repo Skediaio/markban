@@ -74,11 +74,12 @@ fn check_docs(board: &Board, out: &mut Vec<Diagnostic>) {
     }
     for (id, doc) in &board.docs {
         let file = format!("docs/{}", doc.file_name());
-        let mut push = |line, message: String| {
-            out.push(Diagnostic::new(Code::W008, file.clone(), line, message))
+        let mut push = |code, line, message: String| {
+            out.push(Diagnostic::new(code, file.clone(), line, message))
         };
         if !is_valid_id(id) || id.len() > MAX_ID_LEN {
             push(
+                Code::W008,
                 None,
                 format!(
                     "doc file name '{id}.md' is not a valid id; use lowercase letters, digits and single '-', at most {MAX_ID_LEN} characters, e.g. 'business-rules'"
@@ -88,13 +89,40 @@ fn check_docs(board: &Board, out: &mut Vec<Diagnostic>) {
         let Some(fm) = &doc.frontmatter else {
             let why = doc.error.map(|e| e.to_string()).unwrap_or_default();
             push(
+                Code::W008,
                 Some(1),
                 format!("doc has no frontmatter ({why}); the doc is listed by its id"),
             );
             continue;
         };
+        if let Some(Ok(parent)) = doc
+            .get("parent")
+            .filter(|p| !p.as_ref().is_ok_and(String::is_empty))
+        {
+            let why = if parent == *id {
+                Some("is the doc itself".to_string())
+            } else if !board.docs.contains_key(&parent) {
+                Some(format!(
+                    "is not a doc; create docs/{parent}.md or fix `parent`"
+                ))
+            } else if board.doc_parent(id).is_none() {
+                Some("leads back to this doc (a cycle)".to_string())
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                push(
+                    Code::W009,
+                    fm.line_of("parent"),
+                    format!(
+                        "doc `parent` '{parent}' {why}; the doc is listed at top level, set `parent` to another doc or remove it"
+                    ),
+                );
+            }
+        }
         if !matches!(value(doc, "title"), Ok(Some(_))) {
             push(
+                Code::W008,
                 fm.line_of("title").or(Some(1)),
                 "doc `title` is missing; add `title: <text>`; the doc is listed by its id"
                     .to_string(),

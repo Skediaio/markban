@@ -1269,7 +1269,10 @@ fn DocsPage(view: BoardView, rev: u64) -> Element {
                 }
                 ul {
                     for doc in view.docs.iter() {
-                        li { key: "{doc.id}",
+                        li {
+                            key: "{doc.id}",
+                            class: "doc-node",
+                            style: "--depth: {doc.depth.min(6)}",
                             button {
                                 class: if current.as_deref() == Some(doc.id.as_str()) { "doc-item selected" } else { "doc-item" },
                                 r#type: "button",
@@ -1339,8 +1342,46 @@ fn DocBody(id: String, rev: u64) -> Element {
                         {icon("file-text", 14)}
                         "docs/{doc_id}.md"
                     }
+                    if !doc.ancestors.is_empty() {
+                        nav { class: "doc-crumbs", "aria-label": "Parent docs",
+                            for ancestor in doc.ancestors.iter() {
+                                button {
+                                    key: "{ancestor.id}",
+                                    class: "doc-crumb",
+                                    r#type: "button",
+                                    onclick: {
+                                        let id = ancestor.id.clone();
+                                        move |_| nav.open_doc(id.clone(), None)
+                                    },
+                                    "{ancestor.title}"
+                                }
+                                span { class: "doc-crumb-sep", "aria-hidden": "true", "\u{203a}" }
+                            }
+                        }
+                    }
                     h1 { class: "doc-title", "{doc.title}" }
                     div { class: "markdown", dangerous_inner_html: "{doc.html}" }
+                    if !doc.children.is_empty() {
+                        section { class: "doc-children",
+                            h3 { "Pages" }
+                            ul {
+                                for child in doc.children.iter() {
+                                    li { key: "{child.id}",
+                                        button {
+                                            class: "doc-child",
+                                            r#type: "button",
+                                            onclick: {
+                                                let id = child.id.clone();
+                                                move |_| nav.open_doc(id.clone(), None)
+                                            },
+                                            {icon("file-text", 14)}
+                                            "{child.title}"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 },
                 Some(Err(e)) => error_banner(e.to_string()),
                 None => rsx! { p { class: "loading", "Loading..." } },

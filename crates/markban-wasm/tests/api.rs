@@ -79,6 +79,28 @@ fn card_returns_detail_or_none() {
 }
 
 #[test]
+fn doc_detail_has_parent_ancestors_and_children() {
+    let files = || {
+        vec![
+            file(
+                "board.md",
+                "---\nmarkban: 0.1\ntitle: T\ncolumns:\n  - id: todo\n    name: Todo\n---\n",
+            ),
+            file("docs/top.md", "---\ntitle: Top\n---\n"),
+            file("docs/mid.md", "---\ntitle: Mid\nparent: top\n---\n"),
+            file("docs/leaf.md", "---\ntitle: Leaf\nparent: mid\n---\n"),
+        ]
+    };
+    let leaf = doc_detail(files(), "leaf").unwrap();
+    assert_eq!(leaf.parent.as_deref(), Some("mid"));
+    let ancestors: Vec<_> = leaf.ancestors.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ancestors, ["top", "mid"]);
+    let top = doc_detail(files(), "top").unwrap();
+    assert_eq!(top.children[0].id, "mid");
+    assert!(top.parent.is_none() && top.ancestors.is_empty());
+}
+
+#[test]
 fn doc_returns_detail_with_backlinks_or_none() {
     let files = vec![
         file(

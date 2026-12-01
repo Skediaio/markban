@@ -23,6 +23,7 @@ pub enum Code {
     W006,
     W007,
     W008,
+    W009,
 }
 
 impl Code {
@@ -46,6 +47,7 @@ impl Code {
             Self::W006 => "W006",
             Self::W007 => "W007",
             Self::W008 => "W008",
+            Self::W009 => "W009",
         }
     }
 
@@ -59,7 +61,8 @@ impl Code {
             | Self::W005
             | Self::W006
             | Self::W007
-            | Self::W008 => Severity::Warning,
+            | Self::W008
+            | Self::W009 => Severity::Warning,
             _ => Severity::Error,
         }
     }
