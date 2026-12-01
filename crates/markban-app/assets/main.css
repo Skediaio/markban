@@ -1,4 +1,5 @@
 :root {
+  --mb-doc-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z'/%3E%3Cpath d='M14 2v5a1 1 0 0 0 1 1h5M10 9H8M16 13H8M16 17H8'/%3E%3C/svg%3E");
   --bg: light-dark(#f1f5f9, #0b1120);
   --surface: light-dark(#ffffff, #1e293b);
   --column: light-dark(#e2e8f0, #111a2e);
@@ -708,7 +709,8 @@ button.history-row:hover, button.history-row:focus-visible { background: var(--c
 .key-doc:hover, .key-doc:focus-visible { border-color: var(--accent); outline: none; }
 
 .docs-view { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 32px; align-items: start; }
-.doc-rail ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.doc-rail { --doc-row: 32px; }
+.doc-rail ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .docs-head, .doc-back { display: none; }
 .rail-title {
   display: flex;
@@ -722,38 +724,71 @@ button.history-row:hover, button.history-row:focus-visible { background: var(--c
   letter-spacing: 0.05em;
   color: var(--muted);
 }
-.doc-node { margin-left: calc(var(--depth, 0) * 16px); }
 .doc-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 8px; font-size: 14px; }
 .doc-crumb { background: none; border: 0; padding: 2px 4px; border-radius: 4px; color: var(--accent); font: inherit; cursor: pointer; }
 .doc-crumb:hover, .doc-crumb:focus-visible { text-decoration: underline; outline: none; }
-.doc-crumb-sep { color: var(--muted); }
+.doc-crumb-sep, .doc-crumb-gap { color: var(--muted); }
+.doc-crumb-gap { display: none; padding: 2px 4px; }
+.doc-crumb-gap + .doc-crumb-gap { padding: 0; }
 .doc-children { margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--border); }
 .doc-children h3 { margin: 0 0 8px; font-size: 14px; color: var(--muted); font-weight: 600; }
 .doc-children ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .doc-child { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; padding: 4px 0; color: var(--accent); font: inherit; cursor: pointer; text-align: left; }
 .doc-child:hover, .doc-child:focus-visible { text-decoration: underline; outline: none; }
 .doc-child .icon { color: var(--muted); }
-.doc-item {
-  display: block;
-  width: 100%;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow);
+/* The docs list: one foldable tree of uniform rows. Each level indents 20px; a guide line runs under
+   the parent's chevron. A chevron slot exists only in a sibling group where some doc has children. */
+.doc-row { position: relative; padding-left: calc(8px + var(--gl, 0) * 20px); }
+.doc-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: -2px;
+  width: calc(var(--gl, 0) * 20px);
+  background: linear-gradient(to right, transparent 16px, var(--border) 16px, var(--border) 17px, transparent 17px) 0 0 / 20px 100% repeat-x;
+  pointer-events: none;
+}
+.doc-line { display: flex; align-items: center; height: var(--doc-row); border-radius: 7px; color: var(--text); font-size: 14px; }
+.doc-line.slot { margin-left: -6px; padding-left: 6px; }
+.doc-line.flat { margin-left: -4px; padding-left: 8px; }
+.doc-line:hover:not(.selected) { background: color-mix(in srgb, var(--accent-bg) 45%, transparent); }
+.doc-line.selected { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.doc-fold, .doc-fold-gap { flex: none; width: 16px; height: 24px; margin-right: 6px; }
+.doc-fold { display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.doc-fold:hover { color: var(--text); }
+.doc-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
-.doc-item-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
-.doc-item-title .icon:first-child { color: var(--muted); }
-.doc-item-title > .icon:last-child { display: none; margin-left: auto; color: var(--muted); }
-.doc-item-excerpt { display: block; margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
-.doc-item:hover, .doc-item:focus-visible { border-color: var(--accent); outline: none; }
-.doc-item.selected { background: var(--accent-bg); border-color: var(--accent); box-shadow: none; }
-.doc-item.selected .doc-item-title, .doc-item.selected .doc-item-title .icon { color: var(--accent); }
-.doc-item.selected .doc-item-excerpt { color: var(--text); }
+.doc-open .icon { color: var(--muted); }
+.doc-line.selected .doc-open .icon { color: var(--accent); }
+.doc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-count {
+  flex: none;
+  min-width: 24px;
+  margin: 0 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--column);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+.doc-fold:focus-visible, .doc-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 7px; }
 
 .doc-panel {
   min-width: 0;
@@ -803,6 +838,16 @@ button.history-row:hover, button.history-row:focus-visible { background: var(--c
 .mb-chip .mb-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mb-chip .mb-sep, .mb-chip .mb-col { flex: none; color: var(--muted); font-size: 0.9em; }
 .mb-chip .mb-sep { margin-right: -2px; }
+/* A doc link: doc icon, title, then the parent doc. */
+.markdown a.mb-chip.mb-doc { border-color: var(--accent); background: var(--bg); }
+.mb-chip .mb-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background: var(--muted);
+  -webkit-mask: var(--mb-doc-icon) center / contain no-repeat;
+  mask: var(--mb-doc-icon) center / contain no-repeat;
+}
 .markdown a.mb-chip:hover, .markdown a.mb-chip:focus-visible { border-color: var(--lane, var(--accent)); outline: none; }
 .markdown .mb-missing {
   background: var(--warn-bg);
@@ -861,15 +906,14 @@ mark { background: var(--accent-bg); color: inherit; border-radius: 3px; }
   .docs-head { display: block; margin: 8px 0 16px; }
   .docs-head h1 { margin: 0; font-size: 1.5rem; font-weight: 700; }
   .docs-head p { margin: 0; color: var(--muted); }
-  .doc-item { padding: 14px 16px; }
+  .doc-rail { --doc-row: 40px; }
+  .doc-line { font-size: 15px; }
   /* The list has no selection until a doc is opened. */
-  .docs-view:not(.has-doc) .doc-item.selected { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow); }
-  .docs-view:not(.has-doc) .doc-item.selected .doc-item-title, .docs-view:not(.has-doc) .doc-item.selected .doc-item-title .icon { color: var(--text); }
-  .docs-view:not(.has-doc) .doc-item.selected .doc-item-title .icon { color: var(--muted); }
-  .docs-view:not(.has-doc) .doc-item.selected .doc-item-excerpt { color: var(--muted); }
-  .doc-item-title { font-size: 16px; font-weight: 600; }
-  .doc-item-title > .icon:last-child { display: block; }
-  .doc-item-excerpt { font-size: 14px; }
+  .docs-view:not(.has-doc) .doc-line.selected { background: none; color: var(--text); font-weight: inherit; }
+  .docs-view:not(.has-doc) .doc-line.selected .doc-open .icon { color: var(--muted); }
+  /* A long path shows first › … › last. */
+  .doc-crumb.mid, .doc-crumb-sep.mid { display: none; }
+  .doc-crumb-gap { display: inline; }
   .doc-panel { padding: 20px 18px 28px; border-radius: 14px; }
   .doc-title { font-size: 1.6rem; }
   .doc-page .markdown { font-size: 15px; }

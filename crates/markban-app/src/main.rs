@@ -5,6 +5,7 @@
 mod api;
 #[cfg(feature = "server")]
 mod auth;
+mod doc_tree;
 #[cfg(feature = "server")]
 mod git;
 #[cfg(feature = "server")]
@@ -20,6 +21,7 @@ use dioxus::prelude::*;
 use markban_core::links::RefKind;
 use markban_core::search::SearchResults;
 use markban_core::view::{BoardView, CardSummary, DocSummary};
+use std::collections::BTreeSet;
 
 const STYLE: Asset = asset!("/assets/main.css");
 const THEME: Asset = asset!("/assets/theme.js");
@@ -136,6 +138,23 @@ const HASH_JS: &str = r##"
 const [mode, id] = await dioxus.recv();
 const hash = mode === "doc" ? "#doc=" + encodeURIComponent(id) : mode === "docs" ? "#docs" : "";
 history.replaceState(null, "", location.pathname + location.search + hash);
+"##;
+
+/// Sends the ids of the docs the viewer unfolded last time (kept in `localStorage`, per browser
+/// and board path, never written to the board); an empty list without or with blocked storage.
+const DOCS_OPEN_LOAD_JS: &str = r##"
+try {
+  const v = JSON.parse(localStorage.getItem("markban-docs-open:" + location.pathname));
+  dioxus.send(Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+} catch (_) {
+  dioxus.send([]);
+}
+"##;
+
+/// Remembers the unfolded docs. Receives the list of doc ids; without storage it does nothing.
+const DOCS_OPEN_SAVE_JS: &str = r##"
+const v = await dioxus.recv();
+try { localStorage.setItem("markban-docs-open:" + location.pathname, JSON.stringify(v)); } catch (_) {}
 "##;
 
 /// Scrolls to the heading `h-<fragment>` of the open doc (to the top without a fragment).
@@ -1256,6 +1275,35 @@ fn DocsPage(view: BoardView, rev: u64) -> Element {
         view.title.clone()
     };
     let count = view.docs.len();
+    // Folded by default, except the path to the open doc; the viewer's own folding is remembered.
+    let path = current
+        .as_deref()
+        .map(|id| doc_tree::ancestors(&view.docs, id))
+        .unwrap_or_default();
+    let mut open = use_signal(|| path.iter().cloned().collect::<BTreeSet<String>>());
+    use_effect(use_reactive!(|path| {
+        open.write().extend(path);
+    }));
+    use_effect(move || {
+        spawn(async move {
+            let mut eval = document::eval(DOCS_OPEN_LOAD_JS);
+            if let Ok(ids) = eval.recv::<Vec<String>>().await {
+                open.write().extend(ids);
+            }
+        });
+    });
+    let mut toggle = move |id: String| {
+        let list: Vec<String> = {
+            let mut set = open.write();
+            if !set.remove(&id) {
+                set.insert(id);
+            }
+            set.iter().cloned().collect()
+        };
+        let eval = document::eval(DOCS_OPEN_SAVE_JS);
+        let _ = eval.send(list);
+    };
+    let open_now = open.read().clone();
     rsx! {
         section { class: if chosen.is_some() { "docs-view has-doc" } else { "docs-view" },
             nav { class: "doc-rail", "aria-label": "Docs",
@@ -1268,26 +1316,51 @@ fn DocsPage(view: BoardView, rev: u64) -> Element {
                     span { class: "count", "{count}" }
                 }
                 ul {
-                    for doc in view.docs.iter() {
+                    for row in doc_tree::rows(&view.docs, &open_now) {
                         li {
-                            key: "{doc.id}",
-                            class: "doc-node",
-                            style: "--depth: {doc.depth.min(6)}",
-                            button {
-                                class: if current.as_deref() == Some(doc.id.as_str()) { "doc-item selected" } else { "doc-item" },
-                                r#type: "button",
-                                "aria-current": "{current.as_deref() == Some(doc.id.as_str())}",
-                                onclick: {
-                                    let id = doc.id.clone();
-                                    move |_| nav.open_doc(id.clone(), None)
+                            key: "{row.doc.id}",
+                            class: "doc-row",
+                            style: "--gl: {row.indent}",
+                            div {
+                                class: {
+                                    let selected = current.as_deref() == Some(row.doc.id.as_str());
+                                    match (selected, row.slot) {
+                                        (true, true) => "doc-line slot selected",
+                                        (true, false) => "doc-line flat selected",
+                                        (false, true) => "doc-line slot",
+                                        (false, false) => "doc-line flat",
+                                    }
                                 },
-                                span { class: "doc-item-title",
-                                    {icon("file-text", 14)}
-                                    "{doc.title}"
-                                    {icon("chevron-right", 16)}
+                                if row.slot {
+                                    if row.has_children {
+                                        button {
+                                            class: "doc-fold",
+                                            r#type: "button",
+                                            "aria-expanded": "{row.open}",
+                                            "aria-label": if row.open { "Collapse {row.doc.title}" } else { "Expand {row.doc.title}" },
+                                            onclick: {
+                                                let id = row.doc.id.clone();
+                                                move |_| toggle(id.clone())
+                                            },
+                                            {icon(if row.open { "chevron-down" } else { "chevron-right" }, 16)}
+                                        }
+                                    } else {
+                                        span { class: "doc-fold-gap" }
+                                    }
                                 }
-                                if !doc.excerpt.is_empty() {
-                                    span { class: "doc-item-excerpt", "{doc.excerpt}" }
+                                button {
+                                    class: "doc-open",
+                                    r#type: "button",
+                                    "aria-current": "{current.as_deref() == Some(row.doc.id.as_str())}",
+                                    onclick: {
+                                        let id = row.doc.id.clone();
+                                        move |_| nav.open_doc(id.clone(), None)
+                                    },
+                                    {icon("file-text", 15)}
+                                    span { class: "doc-name", "{row.doc.title}" }
+                                }
+                                if row.has_children && !row.open {
+                                    span { class: "doc-count", "{row.count}" }
                                 }
                             }
                         }
@@ -1344,18 +1417,31 @@ fn DocBody(id: String, rev: u64) -> Element {
                     }
                     if !doc.ancestors.is_empty() {
                         nav { class: "doc-crumbs", "aria-label": "Parent docs",
-                            for ancestor in doc.ancestors.iter() {
-                                button {
-                                    key: "{ancestor.id}",
-                                    class: "doc-crumb",
-                                    r#type: "button",
-                                    onclick: {
-                                        let id = ancestor.id.clone();
-                                        move |_| nav.open_doc(id.clone(), None)
-                                    },
-                                    "{ancestor.title}"
+                            for (i, ancestor) in doc.ancestors.iter().enumerate() {
+                                {
+                                    let mid = doc_tree::crumb_is_middle(doc.ancestors.len(), i);
+                                    rsx! {
+                                        button {
+                                            key: "{ancestor.id}",
+                                            class: if mid { "doc-crumb mid" } else { "doc-crumb" },
+                                            r#type: "button",
+                                            onclick: {
+                                                let id = ancestor.id.clone();
+                                                move |_| nav.open_doc(id.clone(), None)
+                                            },
+                                            "{ancestor.title}"
+                                        }
+                                        span {
+                                            class: if mid { "doc-crumb-sep mid" } else { "doc-crumb-sep" },
+                                            "aria-hidden": "true",
+                                            "\u{203a}"
+                                        }
+                                        if i == 0 && doc.ancestors.len() > 2 {
+                                            span { class: "doc-crumb-gap", "aria-hidden": "true", "\u{2026}" }
+                                            span { class: "doc-crumb-gap", "aria-hidden": "true", "\u{203a}" }
+                                        }
+                                    }
                                 }
-                                span { class: "doc-crumb-sep", "aria-hidden": "true", "\u{203a}" }
                             }
                         }
                     }

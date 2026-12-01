@@ -6,6 +6,17 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Added
+
+- Viewer: a link to a doc renders as a chip (doc icon, title, and the parent doc when it has one), like card links.
+- Viewer: on a phone a doc's breadcrumb with more than two parents shows `first › … › last`.
+
+### Changed
+
+- Viewer: the docs list is a foldable tree of one-line rows (no cards or excerpts) with guide lines, a count of
+  hidden docs on folded rows and a chevron per parent. Only the path to the open doc is unfolded by default; the
+  viewer's own folding is remembered per browser (`localStorage`), never written to the board.
+
 ## [0.11.0] - 2026-12-01
 
 ### Added

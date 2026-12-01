@@ -58,8 +58,14 @@ struct CardInfo {
 /// The cards and docs of a board that links can point at, built once per render.
 pub struct LinkIndex {
     cards: std::collections::BTreeMap<String, CardInfo>,
-    /// Doc id to title.
-    docs: std::collections::BTreeMap<String, String>,
+    docs: std::collections::BTreeMap<String, DocInfo>,
+}
+
+/// What a link to a doc of the board shows as: a chip with the doc's title and its parent's.
+struct DocInfo {
+    title: String,
+    /// The title of the doc this one is nested under; `None` for a top-level doc.
+    parent_title: Option<String>,
 }
 
 impl LinkIndex {
@@ -90,10 +96,26 @@ impl LinkIndex {
                 },
             );
         }
+        let titles: std::collections::BTreeMap<&str, &str> = board_view
+            .docs
+            .iter()
+            .map(|d| (d.id.as_str(), d.title.as_str()))
+            .collect();
         let docs = board_view
             .docs
-            .into_iter()
-            .map(|d| (d.id, d.title))
+            .iter()
+            .map(|d| {
+                let parent_title = d
+                    .parent
+                    .as_deref()
+                    .and_then(|p| titles.get(p))
+                    .map(|t| (*t).to_string());
+                let info = DocInfo {
+                    title: d.title.clone(),
+                    parent_title,
+                };
+                (d.id.clone(), info)
+            })
             .collect();
         Self { cards, docs }
     }
@@ -228,6 +250,26 @@ fn card_chip(id: &str, info: &CardInfo) -> LinkAction {
     ))
 }
 
+fn doc_chip(id: &str, fragment: &str, info: &DocInfo) -> LinkAction {
+    LinkAction::Replace(doc_chip_html(id, fragment, info))
+}
+
+fn doc_chip_html(id: &str, fragment: &str, info: &DocInfo) -> String {
+    let parent = info.parent_title.as_deref().map_or_else(String::new, |p| {
+        format!(
+            "<span class=\"mb-sep\">\u{b7}</span><span class=\"mb-col\">{}</span>",
+            escape_html(p)
+        )
+    });
+    format!(
+        "<a href=\"#doc={id}\" data-mb=\"doc\" data-id=\"{id}\" data-frag=\"{frag}\" class=\"mb-chip mb-doc\">\
+         <span class=\"mb-icon\"></span><span class=\"mb-title\">{title}</span>{parent}</a>",
+        id = escape_html(id),
+        frag = escape_html(fragment),
+        title = escape_html(&info.title),
+    )
+}
+
 fn link_action(dest: &str, ctx: &LinkCtx<'_>) -> LinkAction {
     let (path, fragment) = match dest.split_once('#') {
         Some((path, fragment)) => (path, slug(fragment)),
@@ -249,17 +291,10 @@ fn link_action(dest: &str, ctx: &LinkCtx<'_>) -> LinkAction {
             Some(info) => card_chip(&id, info),
             None => missing_chip("card", &id),
         },
-        Some((markban_core::links::RefKind::Doc, id)) => {
-            if ctx.index.docs.contains_key(&id) {
-                LinkAction::Open(format!(
-                    "<a href=\"#doc={id}\" data-mb=\"doc\" data-id=\"{id}\" data-frag=\"{}\">",
-                    escape_html(&fragment),
-                    id = escape_html(&id),
-                ))
-            } else {
-                missing_chip("doc", &id)
-            }
-        }
+        Some((markban_core::links::RefKind::Doc, id)) => match ctx.index.docs.get(&id) {
+            Some(info) => doc_chip(&id, &fragment, info),
+            None => missing_chip("doc", &id),
+        },
     }
 }
 
@@ -1539,6 +1574,40 @@ mod tests {
     }
 
     #[test]
+    fn doc_links_become_chips_with_title_and_parent() {
+        let (_dir, index) = docs_index();
+        let html = render_with_links("[x](other.md#Deep-Dive)", &index, "docs", false);
+        assert!(html.contains("data-mb=\"doc\""), "{html}");
+        assert!(html.contains("data-id=\"other\""), "{html}");
+        assert!(html.contains("data-frag=\"deep-dive\""), "{html}");
+        assert!(html.contains("mb-doc"), "{html}");
+        assert!(
+            html.contains("<span class=\"mb-title\">other</span>"),
+            "{html}"
+        );
+        assert!(
+            !html.contains("mb-col"),
+            "a top-level doc has no parent suffix: {html}"
+        );
+        assert!(!html.contains(">x<"), "the link text is replaced: {html}");
+    }
+
+    #[test]
+    fn doc_chip_shows_the_parent_title_escaped() {
+        let info = DocInfo {
+            title: "A <b>".to_string(),
+            parent_title: Some("P & \"Q\"".to_string()),
+        };
+        let html = doc_chip_html("a\"b", "f", &info);
+        assert!(html.contains("A &lt;b&gt;"), "{html}");
+        assert!(
+            html.contains("<span class=\"mb-col\">P &amp; &quot;Q&quot;</span>"),
+            "{html}"
+        );
+        assert!(html.contains("data-id=\"a&quot;b\""), "{html}");
+    }
+
+    #[test]
     fn card_titles_in_chips_are_escaped() {
         let (_dir, index) = docs_index();
         let html = render_with_links("[x](../cards/loose.md)", &index, "docs", false);
@@ -1562,13 +1631,12 @@ mod tests {
     }
 
     #[test]
-    fn doc_links_keep_their_text_and_carry_id_and_fragment() {
+    fn doc_links_carry_id_and_fragment() {
         let (_dir, index) = docs_index();
         let html = render_with_links("[other](other.md#Deep-Dive)", &index, "docs", false);
         assert!(html.contains("data-mb=\"doc\""), "{html}");
         assert!(html.contains("data-id=\"other\""), "{html}");
         assert!(html.contains("data-frag=\"deep-dive\""), "{html}");
-        assert!(html.contains(">other</a>"), "{html}");
         // From a card the same doc is one directory up.
         let html = render_with_links("[o](../docs/other.md)", &index, "cards", false);
         assert!(html.contains("data-id=\"other\""), "{html}");
