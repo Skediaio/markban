@@ -6,6 +6,10 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Fixed
+- CLI: text options (`--append`, `--description`/`-d`, `--body`, `--title`) accept a value that starts with `-`,
+  so `markban edit <id> --append "- 2026-12-01: ..."` adds a list line instead of failing as an unknown option.
+
 ## [0.12.0] - 2026-12-01
 
 ### Added

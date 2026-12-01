@@ -391,6 +391,32 @@ fn append_reads_from_stdin() {
 }
 
 #[test]
+fn text_options_accept_a_leading_hyphen() {
+    let dir = init_board();
+    ok(
+        dir.path(),
+        &["add", "Task", "--id", "task", "-d", "- first"],
+    );
+    ok(
+        dir.path(),
+        &["edit", "task", "--append", "- 2026-12-01: logged"],
+    );
+    ok(dir.path(), &["edit", "task", "--title", "-x title"]);
+    assert_eq!(
+        ok(dir.path(), &["show", "task"]),
+        "task  -x title\ncolumn: todo\n\n- first\n- 2026-12-01: logged\n"
+    );
+
+    ok(
+        dir.path(),
+        &["doc", "add", "Notes", "--id", "notes", "-d", "- one"],
+    );
+    ok(dir.path(), &["doc", "edit", "notes", "--append", "- two"]);
+    let doc = std::fs::read_to_string(dir.path().join("docs/notes.md")).unwrap();
+    assert!(doc.ends_with("- one\n- two\n"), "{doc}");
+}
+
+#[test]
 fn terminal_escapes_in_board_content_are_neutralised_in_text_mode() {
     let dir = init_board();
     std::fs::create_dir_all(dir.path().join("cards")).unwrap();

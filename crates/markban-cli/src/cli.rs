@@ -95,7 +95,7 @@ pub enum Cmd {
         #[arg(long = "for", value_name = "LANE")]
         for_lane: Option<String>,
         /// Description text, or `-` to read it from stdin.
-        #[arg(short, long, value_name = "TEXT")]
+        #[arg(short, long, value_name = "TEXT", allow_hyphen_values = true)]
         description: Option<String>,
         /// Card id (default: derived from the title).
         #[arg(long)]
@@ -120,13 +120,13 @@ pub enum Cmd {
     /// Change a card's title or description.
     Edit {
         id: String,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         title: Option<String>,
         /// Replace the description with TEXT, or `-` to read it from stdin.
-        #[arg(short, long, value_name = "TEXT")]
+        #[arg(short, long, value_name = "TEXT", allow_hyphen_values = true)]
         description: Option<String>,
         /// Append a line to the description, or `-` to read it from stdin.
-        #[arg(long, value_name = "TEXT", conflicts_with = "description")]
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true, conflicts_with = "description")]
         append: Option<String>,
         /// Replace the card's labels; repeatable.
         #[arg(long = "label", value_name = "LABEL", conflicts_with = "no_labels")]
@@ -358,7 +358,7 @@ pub enum DocCmd {
     Add {
         title: String,
         /// Body text, or `-` to read it from stdin (`-d`, as `-b` is the global board).
-        #[arg(short = 'd', long, value_name = "TEXT")]
+        #[arg(short = 'd', long, value_name = "TEXT", allow_hyphen_values = true)]
         body: Option<String>,
         /// Doc id (default: derived from the title).
         #[arg(long)]
@@ -372,13 +372,13 @@ pub enum DocCmd {
     /// Change a doc's title or body.
     Edit {
         id: String,
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         title: Option<String>,
         /// Replace the body with TEXT, or `-` to read it from stdin.
-        #[arg(short = 'd', long, value_name = "TEXT")]
+        #[arg(short = 'd', long, value_name = "TEXT", allow_hyphen_values = true)]
         body: Option<String>,
         /// Append a line to the body, or `-` to read it from stdin.
-        #[arg(long, value_name = "TEXT", conflicts_with = "body")]
+        #[arg(long, value_name = "TEXT", allow_hyphen_values = true, conflicts_with = "body")]
         append: Option<String>,
         /// Refuse (exit 3) unless the doc still has this sha256, as `doc --json` printed it.
         #[arg(long, value_name = "SHA256")]
