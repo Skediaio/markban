@@ -6,6 +6,8 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+## [0.11.0] - 2026-12-01
+
 ### Added
 
 - Nested docs: an optional `parent: <doc id>` key nests a doc under another, to any depth (files stay flat in
@@ -189,6 +191,7 @@ First release.
 - Packages: `@markban/core` (WASM), `remark-markban`, `@markban/svelte` with a Vite plugin.
 - Release binaries for Linux, macOS and Windows and a one-line install for the CLI and the agent skill.
 
+[0.11.0]: https://github.com/Skediaio/markban/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Skediaio/markban/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Skediaio/markban/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Skediaio/markban/compare/v0.7.5...v0.8.0
