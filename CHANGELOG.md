@@ -6,6 +6,8 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+## [0.12.0] - 2026-12-01
+
 ### Added
 
 - Viewer: a link to a doc renders as a chip (doc icon, title, and the parent doc when it has one), like card links.
@@ -202,6 +204,7 @@ First release.
 - Packages: `@markban/core` (WASM), `remark-markban`, `@markban/svelte` with a Vite plugin.
 - Release binaries for Linux, macOS and Windows and a one-line install for the CLI and the agent skill.
 
+[0.12.0]: https://github.com/Skediaio/markban/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Skediaio/markban/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Skediaio/markban/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Skediaio/markban/compare/v0.8.0...v0.9.0
