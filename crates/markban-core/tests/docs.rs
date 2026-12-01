@@ -784,6 +784,26 @@ fn doc_excerpt_is_plain_text_cut_after_stripping() {
 }
 
 #[test]
+fn doc_excerpt_drops_a_leading_list_or_quote_marker() {
+    let body = |t: &str| format!("---\ntitle: T\n---\n\n{t}\n");
+    let b = board(
+        &[],
+        &[
+            ("a.md", &body("- **Design:** the file")),
+            ("b.md", &body("1. First step")),
+            ("c.md", &body("> Quoted")),
+            ("d.md", &body("2026-12-01 is a date")),
+        ],
+    );
+    let v = board_view(&b);
+    let by = |id: &str| v.docs.iter().find(|d| d.id == id).unwrap().excerpt.clone();
+    assert_eq!(by("a"), "Design: the file");
+    assert_eq!(by("b"), "First step");
+    assert_eq!(by("c"), "Quoted");
+    assert_eq!(by("d"), "2026-12-01 is a date");
+}
+
+#[test]
 fn key_docs_are_the_existing_docs_linked_from_the_board_body_in_order() {
     let b = sample();
     assert_eq!(board_view(&b).key_docs, ["rules", "glossary"]);

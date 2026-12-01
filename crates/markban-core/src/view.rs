@@ -381,7 +381,7 @@ fn excerpt(file: &CardFile) -> String {
         .map(str::trim)
         .find(|l| !l.is_empty() && !l.starts_with('#'))
         .unwrap_or("");
-    let line = plain_text(line);
+    let line = plain_text(strip_block_marker(line));
     let line = line.trim();
     if line.chars().count() <= EXCERPT_MAX {
         return line.to_string();
@@ -389,6 +389,23 @@ fn excerpt(file: &CardFile) -> String {
     let mut cut: String = line.chars().take(EXCERPT_MAX - 1).collect();
     cut.push('…');
     cut
+}
+
+/// `line` without a leading list or quote marker (`- `, `* `, `+ `, `1. `, `1) `, `> `).
+fn strip_block_marker(line: &str) -> &str {
+    for marker in ["- ", "* ", "+ ", "> "] {
+        if let Some(rest) = line.strip_prefix(marker) {
+            return rest.trim_start();
+        }
+    }
+    let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if (1..=9).contains(&digits) {
+        let rest = line.get(digits..).unwrap_or_default();
+        if let Some(rest) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
+            return rest.trim_start();
+        }
+    }
+    line
 }
 
 /// `[label](target)` at the start of `tail` (just after the `[`): the label and what follows.

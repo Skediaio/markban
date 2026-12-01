@@ -15,6 +15,10 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
   `doc mv --parent | --root`. Viewer: the Docs list is an indented tree, with a breadcrumb above the doc title and a
   "Pages" list of child docs under the body. Format version stays 0.1.
 
+### Fixed
+
+- Doc excerpts drop a leading list or quote marker (`- `, `1. `, `> `).
+
 ## [0.10.0] - 2026-11-30
 
 ### Added
