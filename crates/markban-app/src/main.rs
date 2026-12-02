@@ -351,7 +351,7 @@ fn App() -> Element {
                     DocsPage { view, rev: rev() }
                 },
                 Some(view) => rsx! {
-                    BoardPage { view, selected }
+                    BoardPage { view, selected, rev: rev() }
                 },
                 None => rsx! { p { class: "loading", "Loading board..." } },
             }
@@ -393,26 +393,35 @@ fn revs_json(revs: &Revs) -> String {
 }
 
 #[component]
-fn BoardPage(view: BoardView, selected: Signal<Option<String>>) -> Element {
+fn BoardPage(view: BoardView, selected: Signal<Option<String>>, rev: u64) -> Element {
     let nav = use_context::<Nav>();
     // Viewer state only: whether archived cards show, and the search query.
     // Nothing is written.
     let mut show_archived = use_signal(|| false);
     let mut query = use_signal(String::new);
     // Debounced search: every keystroke restarts the resource, so only a query that settles
-    // for 200 ms reaches the server. An empty query never asks, and clearing it brings the
-    // board back without any refetch of its own.
-    let results = use_resource(move || {
+    // for 200 ms reaches the server. A new board revision reruns it too, so the hits follow the
+    // board under an active query; that rerun skips the debounce and keeps the old hits on screen
+    // until the new ones arrive. An empty query never asks, and clearing it brings the board
+    // back without any refetch of its own.
+    let last_query = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new(String::new())));
+    let results = use_resource(use_reactive!(|(rev,)| {
+        let _ = rev;
         let query = query().trim().to_string();
+        let last_query = last_query.clone();
         async move {
             if query.is_empty() {
+                last_query.borrow_mut().clear();
                 None
             } else {
-                sleep_ms(200).await;
+                if *last_query.borrow() != query {
+                    sleep_ms(200).await;
+                }
+                *last_query.borrow_mut() = query.clone();
                 Some(search(query).await)
             }
         }
-    });
+    }));
     let title = if view.title.is_empty() {
         "Untitled board".to_string()
     } else {

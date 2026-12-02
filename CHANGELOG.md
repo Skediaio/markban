@@ -6,6 +6,9 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Fixed
+- Viewer: search results refresh when the board changes under an active query.
+
 ## [0.12.1] - 2026-12-01
 
 ### Fixed

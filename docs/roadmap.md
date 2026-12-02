@@ -32,7 +32,7 @@ Iteration 1: agents run a board through `markban`, people watch it in a read-onl
 | 18 | Viewer restyle: new palette, light and dark | Done 2026-11-30 (v0.3.0) |
 | 19 | Release process: SemVer, `CHANGELOG.md`, `scripts/release.sh`, versioned viewer image | Done 2026-11-30 |
 | 20 | Swimlanes: `lanes:` in `board.md`, `lane:` on cards, `W004`, `lane.*` commands, CLI, viewer rows | Done 2026-11-30 (v0.4.0); `@markban/svelte` does not draw lanes yet |
-| 21 | Board and lane rules: `rules:` in `board.md`, `rule.add`/`rule.remove`, `markban about`, hint at the end of `ls` | Done 2026-11-30; the viewer does not show them yet, `check` does not warn about them |
+| 21 | Board and lane rules: `rules:` in `board.md`, `rule.add`/`rule.remove`, `markban about`, hint at the end of `ls` | Done 2026-11-30; the viewer shows them in a Rules panel, `check` does not warn about them |
 | 22 | Board docs: `docs/<id>.md`, links to cards, W007/W008, `doc.*` commands, `markban docs`/`doc`, viewer Docs view | Done 2026-11-30 (open: `@markban/svelte` and `remark-markban` do not render docs yet; viewer History does not list doc changes) |
 | 23 | Nested docs: `parent:` on a doc, W009, `parent` on `doc.add`/`doc.move`, tree in `markban docs`/`doc`, viewer tree, breadcrumb and Pages list | Done 2026-12-01 (v0.11.0) |
 | 24 | Viewer docs list as a foldable tree (chevrons, guide lines, descendant counts, fold state per browser), doc links as chips, short breadcrumb on phones | Done 2026-12-01 |
@@ -41,9 +41,6 @@ Iteration 1: agents run a board through `markban`, people watch it in a read-onl
 
 - `@markban/svelte`: check Escape, focus return and live reload in a real browser (tests use a simulated DOM).
 
-- Viewer: render task-list items as checkboxes; show the column name instead of its id in the card detail.
-- Viewer: search results do not refresh while the board changes under an active query (the list catches
-  up on the next keystroke; an open card modal does refresh).
 - Independent review of iteration 1.
 - Viewer hosting: sessions live in memory (a restart logs everyone out); without `MARKBAN_TRUST_PROXY=1`
   all clients share one failed-login counter, because the Dioxus server does not expose the peer address.
