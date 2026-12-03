@@ -422,18 +422,9 @@ fn BoardPage(view: BoardView, selected: Signal<Option<String>>, rev: u64) -> Ele
             }
         }
     }));
-    let title = if view.title.is_empty() {
-        "Untitled board".to_string()
-    } else {
-        view.title.clone()
-    };
     let unsorted = visible(&view.unsorted, show_archived());
     rsx! {
         header { class: "board-head",
-            h1 { "{title}" }
-            if !view.description.is_empty() {
-                p { class: "description", {plain_description(&view.description, "")} }
-            }
             if !view.key_docs.is_empty() {
                 div { class: "key-docs",
                     span { class: "key-docs-label", "Key docs" }
@@ -793,8 +784,8 @@ fn card_button(card: &CardSummary, mut selected: Signal<Option<String>>) -> Elem
     }
 }
 
-/// The label chips (coloured by a hash of their text) and the "For: <lane>" pill (outlined, in
-/// the lane's colour). Renders nothing for a card with neither.
+/// The label chips (coloured by a hash of their text) and the pill of the lane the card is for
+/// (outlined, in the lane's colour, its name only). Renders nothing for a card with neither.
 fn chips(labels: Vec<(String, String)>, for_lane: Option<(String, String)>) -> Element {
     if labels.is_empty() && for_lane.is_none() {
         return VNode::empty();
@@ -802,10 +793,7 @@ fn chips(labels: Vec<(String, String)>, for_lane: Option<(String, String)>) -> E
     rsx! {
         span { class: "chips",
             if let Some((name, color)) = for_lane {
-                span { class: "chip chip-for lane-c-{color}",
-                    {icon("user", 11)}
-                    "For: {name}"
-                }
+                span { class: "chip chip-for lane-c-{color}", "{name}" }
             }
             for (label , color) in labels {
                 span { key: "{label}", class: "chip lane-c-{color}", "{label}" }
@@ -1711,10 +1699,6 @@ fn icon_with(name: &'static str, size: u32, class: &'static str) -> Element {
         },
         "moon" => rsx! {
             path { d: "M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" }
-        },
-        "user" => rsx! {
-            path { d: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" }
-            circle { cx: "12", cy: "7", r: "4" }
         },
         "arrow-right" => rsx! {
             path { d: "M5 12h14" }

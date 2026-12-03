@@ -120,7 +120,7 @@ Sessions expire after 5 minutes instead of 30.
 | `order` | no | Decimal number matching `-?[0-9]+(\.[0-9]+)?` (`-12`, `1500`, `1500.25`). Sort key within the column, ascending. |
 | `lane` | no | A `lanes[].id` of `board.md`. Missing: the card has no lane. An id that is not a lane is `W004`; the card is shown under "No lane". |
 | `labels` | no | Short labels, comma-separated in one plain value: `labels: TP, Billing`. Read by splitting on `,`, trimming, dropping empty items and duplicates (the first stays), keeping the order. A viewer shows them as chips. Commands accept at most 32 characters per label, without a comma or line break. |
-| `for` | no | A `lanes[].id` of `board.md`: the lane (team) the card is meant for, for example a card in a "Needs a human" lane that waits for the Product lane. An id that is not a lane is `W006`; the card counts as not for a lane. A viewer shows a badge "For: <lane name>" in that lane's colour. |
+| `for` | no | A `lanes[].id` of `board.md`: the lane (team) the card is meant for, for example a card in a "Needs a human" lane that waits for the Product lane. An id that is not a lane is `W006`; the card counts as not for a lane. A viewer shows a badge with the lane name in that lane's colour. |
 | `archived` | no | Only `true` is valid: the card is archived — hidden from listings and viewers by default (a viewer may offer a read-only "show archived" switch), not counted for positions or `W002`. Any other value is `W003` and the card counts as active. |
 
 Everything after the closing `---` is the description, free Markdown. Unknown keys are preserved.

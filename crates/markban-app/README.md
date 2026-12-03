@@ -82,7 +82,7 @@ retried; the last good board keeps being served.
 ## Cards: labels, "For" and changes
 
 A card's `labels` show as small chips (colour from a hash of the label text) and its `for` lane as an outlined
-"For: <lane>" pill in that lane's colour. Cards whose file changed since you last opened them get a dot; the
+pill with the lane's name in that lane's colour. Cards whose file changed since you last opened them get a dot; the
 header offers "N changed" (filter to them) and "Mark all seen". A card is marked seen only when its dialog is
 opened. This is kept in the browser's `localStorage` per page path (`markban-seen:<path>`); the viewer never
 writes to the board.

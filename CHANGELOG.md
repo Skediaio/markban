@@ -6,6 +6,10 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Changed
+- Viewer: the board page no longer repeats the board title and description above the board, and the pill of
+  the lane a card is for shows only the lane name (no icon, no "For:").
+
 ### Fixed
 - Viewer: search results refresh when the board changes under an active query.
 
