@@ -37,6 +37,7 @@ Iteration 1: agents run a board through `markban`, people watch it in a read-onl
 | 23 | Nested docs: `parent:` on a doc, W009, `parent` on `doc.add`/`doc.move`, tree in `markban docs`/`doc`, viewer tree, breadcrumb and Pages list | Done 2026-12-01 (v0.11.0) |
 | 24 | Viewer docs list as a foldable tree (chevrons, guide lines, descendant counts, fold state per browser), doc links as chips, short breadcrumb on phones | Done 2026-12-01 |
 | 25 | `markban view`: the viewer inside the release binary (feature `viewer`), opens on `127.0.0.1` | Done 2026-12-03 (open: macOS and Windows builds and browser opening not checked on those systems) |
+| 26 | Viewer: images embedded by a path relative to the card or doc (`/board-files/<path>`, images only, inside the board, behind the login), also in `markban view` | Done 2026-12-03 |
 
 ## Open
 
