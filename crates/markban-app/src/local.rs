@@ -19,6 +19,7 @@ pub fn router(board: PathBuf) -> Router {
     server::use_board(board);
     dioxus::server::router(App)
         .route("/healthz", get(|| async { "ok" }))
+        .merge(crate::board_files::router(None))
         .layer(from_fn(server::local_host_guard))
 }
 

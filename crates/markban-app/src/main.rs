@@ -24,7 +24,9 @@ fn main() {
     dioxus::serve(move || {
         let auth = auth.clone();
         async move {
-            let mut router = dioxus::server::router(App).route("/healthz", get(|| async { "ok" }));
+            let mut router = dioxus::server::router(App)
+                .route("/healthz", get(|| async { "ok" }))
+                .merge(markban_app::board_files::router(None));
             if let Some(auth) = auth {
                 router = router.layer(from_fn_with_state(auth, auth::guard));
             }

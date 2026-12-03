@@ -10,6 +10,9 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 - `markban view [DIR] [--port N] [--no-open]`: opens the read-only viewer for a board in the browser on
   `127.0.0.1` (default port 8080), with live refresh. The viewer is inside the released `markban` binary (no
   Docker, no dx); a build from source without the `viewer` feature says so and exits.
+- Viewer: images embedded with a path relative to the card or doc file (`![x](../assets/x.png)`) show. The
+  viewer serves image files inside the board directory at `/board-files/<path>`, behind the login, up to
+  10 MiB; everything else, paths that leave the board and remote images stay refused or dropped.
 
 ### Changed
 - Viewer: the board page no longer repeats the board title and description above the board, and the pill of

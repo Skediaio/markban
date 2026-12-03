@@ -35,6 +35,38 @@ fn is_relative_url(url: &str) -> bool {
     !head.contains(':')
 }
 
+/// The board-file route URL of image `src`, a path relative to a file in `dir` (`cards`, `docs`,
+/// or empty for the board root). `None` when the path is absolute or climbs out of the board, so
+/// the image is dropped.
+fn image_url(dir: &str, src: &str) -> Option<String> {
+    let clean: String = src
+        .chars()
+        .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+        .collect();
+    let path = clean.trim().split(['?', '#']).next().unwrap_or_default();
+    if path.starts_with('/') || path.contains('\\') || path.to_ascii_lowercase().contains("%5c") {
+        return None;
+    }
+    let mut parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}/{}",
+        crate::board_files::PREFIX,
+        parts.join("/")
+    ))
+}
+
 /// Renders Markdown to HTML and strips everything active (scripts, event handlers,
 /// `javascript:` URLs). Agents write this content, so it is never trusted.
 ///
@@ -339,6 +371,7 @@ fn rewrite_links<'a>(
 }
 
 fn render(markdown: &str, links: Option<LinkCtx<'_>>) -> String {
+    let image_dir = links.as_ref().map_or("", |ctx| ctx.dir);
     let mut html = String::new();
     let options = pulldown_cmark::Options::ENABLE_TASKLISTS
         | pulldown_cmark::Options::ENABLE_TABLES
@@ -371,8 +404,12 @@ fn render(markdown: &str, links: Option<LinkCtx<'_>>) -> String {
         .set_tag_attribute_value("input", "type", "checkbox")
         .set_tag_attribute_value("input", "disabled", "")
         .attribute_filter(|element, attribute, value| {
-            if element == "img" && attribute == "src" && !is_relative_url(value) {
-                None
+            if element == "img" && attribute == "src" {
+                // Remote images are dropped; a relative one is served from the board directory.
+                is_relative_url(value)
+                    .then(|| image_url(image_dir, value))
+                    .flatten()
+                    .map(Into::into)
             } else if attribute == "id" {
                 // Only the heading anchors this module makes; any other id could clobber the page.
                 value.starts_with("h-").then(|| value.into())
@@ -930,6 +967,12 @@ pub fn load_search(dir: &Path, query: &str) -> Result<SearchResults, String> {
 }
 
 impl State {
+    /// The board directory.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     #[must_use]
     pub fn board_view(&self) -> BoardView {
         load_view(&self.dir).0
@@ -1086,8 +1129,45 @@ mod tests {
             assert!(!html.contains("example.com"), "{md}: {html}");
             assert!(!html.contains("data:"), "{md}: {html}");
         }
-        let html = render_markdown("![x](pics/p.png)");
-        assert!(html.contains("src=\"pics/p.png\""), "{html}");
+    }
+
+    fn images(md: &str, dir: &'static str) -> String {
+        let (_dir, index) = docs_index();
+        render_with_links(md, &index, dir, false)
+    }
+
+    #[test]
+    fn relative_images_point_at_the_board_file_route() {
+        let html = images("![FigCraft](../assets/ai-304/p-2560.png)", "cards");
+        assert!(
+            html.contains("src=\"/board-files/assets/ai-304/p-2560.png\""),
+            "{html}"
+        );
+        let html = images("![x](pics/p.png)", "docs");
+        assert!(
+            html.contains("src=\"/board-files/docs/pics/p.png\""),
+            "{html}"
+        );
+        let html = images("![x](./a/../b.png?v=1#f)", "docs");
+        assert!(html.contains("src=\"/board-files/docs/b.png\""), "{html}");
+        let html = images("<img src=\"../assets/x.png\" alt=\"y\">", "cards");
+        assert!(html.contains("src=\"/board-files/assets/x.png\""), "{html}");
+    }
+
+    #[test]
+    fn images_outside_the_board_or_remote_stay_dropped_when_rendered_with_links() {
+        for md in [
+            "![x](../../etc/p.png)",
+            "![x](../../../p.png)",
+            "![x](/etc/p.png)",
+            "![x](..\\p.png)",
+            "![x](https://example.com/p.png)",
+            "![x](//evil.example/p.png)",
+            "![x](data:image/png;base64,AAAA)",
+        ] {
+            let html = images(md, "cards");
+            assert!(!html.contains("src="), "{md}: {html}");
+        }
     }
 
     #[test]

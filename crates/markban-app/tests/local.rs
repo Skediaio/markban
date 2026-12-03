@@ -34,6 +34,16 @@ async fn local_router_serves_the_board_to_loopback_hosts_only() {
         assert_eq!(page.status(), StatusCode::OK, "host {host}");
     }
 
+    // The board-file route is mounted: a missing image and a non-image are 404, not the app page.
+    for uri in ["/board-files/assets/missing.png", "/board-files/board.md"] {
+        let res = router
+            .clone()
+            .oneshot(get(uri, "127.0.0.1:8095"))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND, "{uri}");
+    }
+
     let foreign = router.oneshot(get("/", "evil.example")).await.unwrap();
     assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
 }

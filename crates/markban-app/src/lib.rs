@@ -8,6 +8,8 @@
 mod api;
 #[cfg(feature = "server")]
 pub mod auth;
+#[cfg(feature = "server")]
+pub mod board_files;
 mod doc_tree;
 #[cfg(feature = "server")]
 mod git;

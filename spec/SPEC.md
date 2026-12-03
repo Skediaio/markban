@@ -504,6 +504,11 @@ reference-style links and links in raw HTML blocks are not treated specially (th
 references, the last two are not found). A heading shown with a backlink is its plain text: links show their
 label, images are dropped and emphasis and code markers are removed.
 
+**Images.** A card or doc may embed an image by a path relative to its own file, inside the board directory
+(`![shot](../assets/ai-304/shot.png)` from a card, `![x](pics/x.png)` from a doc). Viewers serve only such
+image files (png, jpg, jpeg, gif, webp, svg) and nothing else of the board directory; a path that is absolute or
+leaves the board, and a remote or `data:` image, shows nothing.
+
 **Derived views** (computed on read, never stored):
 
 - *Key docs*: the docs the body of `board.md` links to, in order of first appearance. A viewer shows them at the
