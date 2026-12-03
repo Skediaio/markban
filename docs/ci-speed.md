@@ -16,7 +16,7 @@ Each step lists before, after and the commit.
 | What | Warm | Typical | |
 |---|---|---|---|
 | Push/PR CI workflow | none | none | M; the gate is local `cargo xtask ci` |
-| `cargo xtask ci` after touching `markban-core` (dokploy-slave pool slot) | 40 s | | M |
+| `cargo xtask ci` after touching `markban-core` (build server, warm pool slot) | 40 s | | M |
 | of which clippy workspace all-targets | 43 s | | M |
 | of which `cargo test --workspace` (547 tests) | 15 s | | M; nextest runs the same in 7 s |
 | `rcheck` | ~6 s | | M |
@@ -44,13 +44,13 @@ Each step lists before, after and the commit.
   `taiki-e/install-action` has no `dioxus-cli` manifest. The `server` binary must run on bookworm (glibc
   2.36), so the web build has to run in a `rust:1-bookworm` container, where that dx cannot start.
   `web-build.yml` therefore compiles dx once in that container and caches `~/.cargo/bin/dx` under
-  `dx-0.7.10-bookworm-<arch>`; a cache miss costs the compile (195 s on dokploy-slave, M; a GitHub runner is slower), a hit costs seconds. The job also fails when
+  `dx-0.7.10-bookworm-<arch>`; a cache miss costs the compile (195 s on the build server, M; a GitHub runner is slower), a hit costs seconds. The job also fails when
   `server` needs a glibc symbol newer than 2.36.
-- **Bookworm check (M, 2026-12-03)**: in `rust:1-bookworm` on dokploy-slave, dx compiled in 195 s and
+- **Bookworm check (M, 2026-12-03)**: in `rust:1-bookworm` on the build server, dx compiled in 195 s and
   `dx build -p markban-app --release --web` took 84 s; the `server` needs at most GLIBC_2.34. The output built
   into `runtime.Dockerfile` here started, answered `/healthz` and `/` with 200 and `server --healthcheck`
   exited 0. The workflows themselves are not run yet.
 - **Doctests**: the workspace has none that compile (the fences in `markban-server` are `text` and `toml`),
   so `xtask ci` has no `--doc` pass. Add one when the first doctest appears.
-- Step 4 measured on dokploy-slave, pool slot, `touch crates/markban-core/src/lib.rs` before every run.
+- Step 4 measured on the build server, pool slot, `touch crates/markban-core/src/lib.rs` before every run.
   The first `cargo xtask ci` of the session took 102 s (the slot had to rebuild); the warm repeat took 22 s.
