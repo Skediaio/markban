@@ -6,6 +6,8 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+## [0.13.0] - 2026-12-03
+
 ### Added
 - `markban view [DIR] [--port N] [--no-open]`: opens the read-only viewer for a board in the browser on
   `127.0.0.1` (default port 8080), with live refresh. The viewer is inside the released `markban` binary (no
@@ -225,6 +227,7 @@ First release.
 - Packages: `@markban/core` (WASM), `remark-markban`, `@markban/svelte` with a Vite plugin.
 - Release binaries for Linux, macOS and Windows and a one-line install for the CLI and the agent skill.
 
+[0.13.0]: https://github.com/Skediaio/markban/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/Skediaio/markban/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Skediaio/markban/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Skediaio/markban/compare/v0.10.0...v0.11.0
