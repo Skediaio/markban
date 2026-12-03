@@ -67,8 +67,10 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      # Only the CLI archives: the `web` artifact is the viewer bundle the builds embed, not a download.
       - uses: actions/download-artifact@v4
         with:
+          pattern: markban-*
           path: dist
           merge-multiple: true
       - name: Create release
