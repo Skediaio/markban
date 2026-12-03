@@ -569,6 +569,36 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn board_files_need_a_session() {
+            let dir = tempfile::tempdir().expect("tempdir");
+            std::fs::write(dir.path().join("p.png"), b"png").expect("png");
+            let auth = Arc::new(Auth::new("pw", false));
+            let app = crate::board_files::router(Some(dir.path().to_path_buf())).layer(
+                dioxus::server::axum::middleware::from_fn_with_state(Arc::clone(&auth), guard),
+            );
+            let res = app
+                .clone()
+                .oneshot(get_req("/board-files/p.png", None))
+                .await
+                .expect("infallible");
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+            let body = to_bytes(res.into_body(), 1 << 20).await.expect("body");
+            assert!(!String::from_utf8_lossy(&body).contains("png"));
+            let (_, cookie, _) = send(&auth, login("pw")).await;
+            let pair = cookie
+                .expect("cookie")
+                .split(';')
+                .next()
+                .expect("pair")
+                .to_string();
+            let res = app
+                .oneshot(get_req("/board-files/p.png", Some(&pair)))
+                .await
+                .expect("infallible");
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+
+        #[tokio::test]
         async fn healthz_stays_open() {
             let auth = Arc::new(Auth::new("pw", false));
             let (status, _, body) = send(&auth, get_req("/healthz", None)).await;

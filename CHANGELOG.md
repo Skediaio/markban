@@ -6,6 +6,11 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Added
+- Viewer: images embedded with a path relative to the card or doc file (`![x](../assets/x.png)`) show. The
+  viewer serves image files inside the board directory at `/board-files/<path>`, behind the login, up to
+  10 MiB; everything else, paths that leave the board and remote images stay refused or dropped.
+
 ## [0.12.1] - 2026-12-01
 
 ### Fixed
