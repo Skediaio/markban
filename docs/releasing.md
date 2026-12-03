@@ -27,9 +27,12 @@
 3. Push the commit and then the tag: `git push origin main && git push origin vX.Y.Z`.
 4. The tag starts `.github/workflows/release.yml`: CLI binaries for four targets and `SKILL.md` on a GitHub
    release whose notes are that version's changelog section. `viewer-image.yml` publishes
-   `ghcr.io/skediaio/markban-viewer:X.Y.Z` and `:X.Y`.
-   The CLI jobs embed the viewer: a first job builds the web bundle (`dx build -p markban-app --release --web`)
-   and each target builds `markban-cli --features viewer` with `MARKBAN_VIEWER_DIST` set to that bundle.
+   `ghcr.io/skediaio/markban-viewer:X.Y.Z` and `:X.Y`: it waits for the image of the tagged commit that the
+   `main` push builds and adds the tags to it, and builds only when that image never appears.
+   The CLI jobs embed the viewer: a first job (`web-build.yml`, the same one `viewer-image.yml` uses) builds the
+   web bundle (`dx build -p markban-app --release --web`) in a `rust:1-bookworm` container, and each target
+   builds `markban-cli --features viewer` with `MARKBAN_VIEWER_DIST` set to its `public/`. Release binaries
+   are built without a cache (1-2 min each); there is no rule against one, it is not worth it yet.
 5. Check the release page and that `install.sh` picks up the new version (`markban --version`).
 
 ## What a release ships

@@ -1,7 +1,7 @@
 //! Developer tasks: `cargo xtask ci` runs the full gate.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 fn main() -> ExitCode {
     match std::env::args().nth(1).as_deref() {
@@ -42,6 +42,26 @@ fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     }
 }
 
+/// Unit and integration tests. nextest runs the same tests faster (parallel binaries); it skips
+/// doctests, and the workspace has none that compile (the fences in `markban-server` are `text`/`toml`),
+/// so there is no `--doc` pass. Without `cargo-nextest` this falls back to `cargo test`.
+fn run_tests(root: &Path) -> Result<(), String> {
+    let has_nextest = Command::new("cargo")
+        .args(["nextest", "--version"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if has_nextest {
+        run(root, &["nextest", "run", "--workspace"])
+    } else {
+        println!(
+            "note: cargo-nextest not installed (cargo install cargo-nextest --locked); using cargo test"
+        );
+        run(root, &["test", "--workspace"])
+    }
+}
+
 fn ci() -> Result<(), String> {
     let root = workspace_root();
     run(&root, &["fmt", "--all", "--check"])?;
@@ -56,7 +76,7 @@ fn ci() -> Result<(), String> {
             "warnings",
         ],
     )?;
-    run(&root, &["test", "--workspace"])?;
+    run_tests(&root)?;
     run(
         &root,
         &[

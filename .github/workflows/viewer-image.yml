@@ -1,5 +1,9 @@
 name: viewer image
 
+# One image per commit. main pushes build `latest` and `<sha>`. A release tag vX.Y.Z points at a commit
+# whose main push is already building (or built) that image, so the tag run waits for `<sha>` in GHCR
+# (up to 20 min) and only adds the X.Y.Z and X.Y tags to it; it builds the image itself only when `<sha>`
+# never shows up. Superseded runs of one ref are cancelled.
 on:
   push:
     branches: [main]
@@ -9,15 +13,60 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "Dockerfile"
+      - "runtime.Dockerfile"
       - ".github/workflows/viewer-image.yml"
+      - ".github/workflows/web-build.yml"
   workflow_dispatch:
+
+concurrency:
+  group: viewer-image-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
   packages: write
 
+env:
+  IMAGE: ghcr.io/skediaio/markban-viewer
+
 jobs:
+  # Decides whether this run must build: always, except a tag whose commit image already exists.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.wait.outputs.build }}
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Wait for the commit image (tags only)
+        id: wait
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            for i in $(seq 40); do
+              if docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" >/dev/null 2>&1; then
+                echo "image for $GITHUB_SHA exists"
+                echo build=false >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "waiting for $IMAGE:$GITHUB_SHA ($i/40)"
+              sleep 30
+            done
+            echo "image for $GITHUB_SHA never appeared; building it"
+          fi
+          echo build=true >> "$GITHUB_OUTPUT"
+
+  web:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/web-build.yml
+
   image:
+    needs: [plan, web]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && contains('success skipped', needs.web.result) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,21 +76,36 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # main: latest and the commit SHA. A release tag vX.Y.Z: X.Y.Z and X.Y.
+      - name: Unpack the web build
+        if: needs.plan.outputs.build == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: web
+          path: .
+      - name: Extract
+        if: needs.plan.outputs.build == 'true'
+        run: mkdir web && tar -C web -xzf web.tgz
+      # main: latest and the commit SHA. A release tag vX.Y.Z: X.Y.Z and X.Y (and the SHA when it builds).
       - name: Image tags
         id: tags
         run: |
-          image=ghcr.io/skediaio/markban-viewer
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             version="${GITHUB_REF_NAME#v}"
-            printf 'list<<EOF\n%s:%s\n%s:%s\nEOF\n' "$image" "$version" "$image" "${version%.*}" >> "$GITHUB_OUTPUT"
+            printf 'list<<EOF\n%s:%s\n%s:%s\n%s:%s\nEOF\n' "$IMAGE" "$version" "$IMAGE" "${version%.*}" "$IMAGE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           else
-            printf 'list<<EOF\n%s:latest\n%s:%s\nEOF\n' "$image" "$image" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            printf 'list<<EOF\n%s:latest\n%s:%s\nEOF\n' "$IMAGE" "$IMAGE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           fi
       - uses: docker/build-push-action@v6
+        if: needs.plan.outputs.build == 'true'
         with:
-          context: .
+          context: web
+          file: runtime.Dockerfile
           push: true
           tags: ${{ steps.tags.outputs.list }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Tag the existing commit image
+        if: needs.plan.outputs.build != 'true'
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          docker buildx imagetools create \
+            --tag "$IMAGE:$version" --tag "$IMAGE:${version%.*}" \
+            "$IMAGE:$GITHUB_SHA"

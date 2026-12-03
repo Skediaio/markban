@@ -1,0 +1,48 @@
+# The viewer's web build (`dx build`), shared: release.yml (needs public/ for `markban view`) and
+# viewer-image.yml (needs server + public/) both call this, so each workflow run compiles it once.
+#
+# glibc: the `server` binary ships in a debian:bookworm-slim image (glibc 2.36). It is therefore built in a
+# `rust:1-bookworm` container, never on the runner (ubuntu-latest has glibc 2.39 and the binary would not
+# start on bookworm). The prebuilt `dx` release binaries need glibc 2.39 as well, so they cannot run in that
+# container; dx is compiled there once (about 5 min) and restored from the cache afterwards.
+name: web build
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    container: rust:1-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add wasm target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Restore dx
+        id: dx-cache
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/cargo/bin/dx
+          key: dx-0.7.10-bookworm-${{ runner.arch }}
+      - name: Compile dx
+        if: steps.dx-cache.outputs.cache-hit != 'true'
+        run: cargo install dioxus-cli --version 0.7.10 --locked
+      - name: Build the web bundle
+        run: dx build -p markban-app --release --web
+      - name: Check the server binary needs glibc 2.36 or older
+        run: |
+          max=$(objdump -T target/dx/markban-app/release/web/server | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+          echo "server needs $max"
+          [ "$(printf '%s\nGLIBC_2.36\n' "$max" | sort -V | tail -n 1)" = GLIBC_2.36 ]
+      # A tarball keeps the executable bit of `server`, which upload-artifact would drop.
+      - name: Pack
+        run: tar -C target/dx/markban-app/release/web -czf web.tgz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: web.tgz
+          if-no-files-found: error
+          retention-days: 1
