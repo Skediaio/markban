@@ -218,6 +218,17 @@ pub enum Cmd {
         #[arg(short = 'n', default_value_t = 50, value_name = "N")]
         count: usize,
     },
+    /// Open the read-only viewer for a board in the browser (on 127.0.0.1 only).
+    View {
+        /// Board directory (default: discovered like the other commands).
+        dir: Option<PathBuf>,
+        /// Port to listen on.
+        #[arg(long, value_name = "PORT", default_value_t = 8080)]
+        port: u16,
+        /// Do not open the browser; only print the address.
+        #[arg(long)]
+        no_open: bool,
+    },
     /// Serve the boards of a data directory over HTTP (see `markban server init`).
     Serve {
         /// Data directory (default: $MARKBAN_DATA, else the current directory).

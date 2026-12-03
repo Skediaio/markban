@@ -6,6 +6,11 @@ release is made: [`docs/releasing.md`](docs/releasing.md).
 
 ## Unreleased
 
+### Added
+- `markban view [DIR] [--port N] [--no-open]`: opens the read-only viewer for a board in the browser on
+  `127.0.0.1` (default port 8080), with live refresh. The viewer is inside the released `markban` binary (no
+  Docker, no dx); a build from source without the `viewer` feature says so and exits.
+
 ### Changed
 - Viewer: the board page no longer repeats the board title and description above the board, and the pill of
   the lane a card is for shows only the lane name (no icon, no "For:").

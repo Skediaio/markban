@@ -76,6 +76,7 @@ markban doc add "Title" [-d "text" | -d -] [--parent <id>] [--top | --before <id
 markban doc edit <id> [--title "..."] [-d "..." | -d - | --append "..." | --append -] [--if-unchanged <sha256>]
 markban doc mv <id> (--top | --before <id> | --after <id> | --parent <id> | --root) | doc rm <id>
 markban check                     # all diagnostics; exit 1 when the board has errors
+markban view [dir] [--port N] [--no-open]   # human viewer on 127.0.0.1 (release builds); runs until Ctrl+C
 markban log -n 10                 # server mode only: who changed what
 ```
 

@@ -210,6 +210,27 @@ A scope doc needs pages under it that refine it (an *Order module* with *Order c
 - **`doc.move` and `doc.remove` guard the tree**: a doc cannot move under itself or a descendant, and a doc with
   child docs cannot be removed until they are moved or removed.
 
+### 2026-12-03: `markban view` embeds the viewer and unpacks it once
+
+One command should open the viewer in any repository, without Docker or dx.
+
+- **The `markban` release binary carries the viewer.** `markban-app` is also a library (`markban_app::local`);
+  `markban-cli` links it behind the cargo feature `viewer`, so a plain build and CI clippy need no web bundle. The
+  bundle (the output of `dx build -p markban-app --release --web`, directory `public/`) is compiled in with
+  `include_dir` from `MARKBAN_VIEWER_DIST`; the release workflow builds it once and every target embeds it.
+  Without the feature, `markban view` says the build has no viewer.
+- **Served from a directory, not from memory.** Dioxus 0.7.10 reads `index.html` and the assets from
+  `DIOXUS_PUBLIC_PATH` (default `public/` next to the executable) and keeps its `IndexHtml` type private, so there is
+  no way to hand it the bundle in memory. The first run unpacks the bundle to `<cache>/markban/viewer/<version>-<hash>`
+  and the process starts itself again with that variable (on Unix `exec`, same PID; elsewhere a child). Setting the
+  variable in-process needs `unsafe`, which the workspace forbids.
+- **Hashed asset paths come from the directory too.** `dx` patches the hashed `asset!` paths into the binary it
+  bundles; a plain cargo build keeps a placeholder. The viewer therefore looks `main.css`, `theme.js` and the other
+  head assets up in `<public>/assets` first (`markban_app::local::bundled_url`) and uses `asset!` otherwise.
+- **Local means loopback, no password, no git.** It binds `127.0.0.1` only and accepts the hosts `localhost`,
+  `127.0.0.1` and `[::1]` on any port, ignoring `MARKBAN_ALLOWED_HOSTS`. A busy port is an error with the
+  `--port` hint; no other port is picked silently, so the printed address is the one you asked for.
+
 ## Open
 
 - None for iteration 1.

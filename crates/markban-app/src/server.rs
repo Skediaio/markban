@@ -654,6 +654,19 @@ pub async fn host_guard(request: Request, next: Next) -> Response {
     }
 }
 
+/// Middleware for the local viewer (`markban view`): answers 403 unless the `Host` is
+/// `localhost`, `127.0.0.1` or `[::1]` (any port). Unlike [`host_guard`] it ignores
+/// `MARKBAN_ALLOWED_HOSTS`, so a stray variable cannot lock the owner out.
+pub async fn local_host_guard(request: Request, next: Next) -> Response {
+    if request.uri().path() == "/healthz"
+        || request_host(&request).is_some_and(|h| host_allowed(&h, &[]))
+    {
+        next.run(request).await
+    } else {
+        (StatusCode::FORBIDDEN, "forbidden: unknown Host header\n").into_response()
+    }
+}
+
 /// Returns the value in `cell`, creating it with `make` first when it is empty. A failure is
 /// returned but not stored, so the next call tries again.
 fn init_or_retry<T>(
@@ -676,7 +689,7 @@ pub struct State {
 
 static STATE: OnceLock<State> = OnceLock::new();
 
-/// The board directory inside the git clone, when the board comes from `MARKBAN_GIT_URL`.
+/// The board directory inside the git clone (`MARKBAN_GIT_URL`), or the one given to [`use_board`].
 static GIT_BOARD: OnceLock<PathBuf> = OnceLock::new();
 
 /// With `MARKBAN_GIT_URL` set: clones (or updates) the repository once, then keeps it in sync
@@ -694,6 +707,12 @@ pub fn start_git() -> Result<(), String> {
     }
     crate::git::spawn(source);
     Ok(())
+}
+
+/// Makes `dir` the board the viewer shows, instead of `MARKBAN_BOARD`. Call it once, before the
+/// first request; a later call changes nothing.
+pub fn use_board(dir: PathBuf) {
+    let _ = GIT_BOARD.set(dir);
 }
 
 /// Probes `GET /healthz` on this host's `PORT` (default 8080). True when it answers `ok`.

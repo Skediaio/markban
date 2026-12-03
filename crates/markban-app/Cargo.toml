@@ -12,7 +12,7 @@ markban-core = { path = "../markban-core" }
 serde.workspace = true
 
 # Server only.
-tokio = { version = "1", features = ["sync", "time", "rt", "macros"], optional = true }
+tokio = { version = "1", features = ["sync", "time", "rt", "rt-multi-thread", "net", "macros"], optional = true }
 notify-debouncer-full = { version = "0.8", optional = true }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"], optional = true }
 ammonia = { version = "4", optional = true }

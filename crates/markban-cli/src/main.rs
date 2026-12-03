@@ -5,6 +5,7 @@
 
 mod cli;
 mod remote;
+mod viewer;
 
 use clap::Parser;
 use cli::{
@@ -342,6 +343,10 @@ fn dispatch(cli: Cli) -> Result<ExitCode, Fail> {
             server_admin(data, command)?;
             Ok(ExitCode::SUCCESS)
         }
+        Cmd::View { dir, port, no_open } => {
+            let board = discover(dir.as_deref().or(cli.dir.as_deref()))?;
+            Ok(viewer::run(&board, port, !no_open)?)
+        }
         command => {
             let target = target(
                 cli.dir,
@@ -503,7 +508,7 @@ fn board_command(target: &Target, command: Cmd) -> Result<ExitCode, Fail> {
             }
             emit_json(&text);
         }
-        Cmd::Serve { .. } | Cmd::Server { .. } => {
+        Cmd::Serve { .. } | Cmd::Server { .. } | Cmd::View { .. } => {
             return Err(Fail::from("not a board command".to_string()));
         }
     }

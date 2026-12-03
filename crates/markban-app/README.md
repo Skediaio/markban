@@ -32,6 +32,11 @@ Open <http://127.0.0.1:8080>.
 | `PORT` | `8080` | Port. |
 | `MARKBAN_ALLOWED_HOSTS` | empty | Comma-separated extra host names the server accepts in the `Host` header (a name, or `name:port`). |
 
+## Local view
+
+`markban view` (in `markban-cli`, built with `--features viewer`) runs this viewer for one board on `127.0.0.1`,
+without a password. It uses `markban_app::local`; see `docs/decisions.md` (2026-12-03).
+
 ## Hosting
 
 To share one board over the network, run the viewer with one shared password, optionally serving a board

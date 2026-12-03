@@ -8,7 +8,25 @@ permissions:
   contents: read
 
 jobs:
+  # The viewer's web bundle, built once; every CLI build embeds it (`markban view`).
+  viewer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add wasm target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Install dx
+        run: cargo install dioxus-cli --version 0.7.10 --locked
+      - name: Build the bundle
+        run: dx build -p markban-app --release --web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: viewer-dist
+          path: target/dx/markban-app/release/web/public
+          if-no-files-found: error
+
   build:
+    needs: viewer
     strategy:
       fail-fast: false
       matrix:
@@ -29,8 +47,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Add target
         run: rustup target add ${{ matrix.target }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: viewer-dist
+          path: viewer-dist
       - name: Build
-        run: cargo build --release --locked -p markban-cli --target ${{ matrix.target }}
+        env:
+          MARKBAN_VIEWER_DIST: ${{ github.workspace }}/viewer-dist
+        run: cargo build --release --locked -p markban-cli --features viewer --target ${{ matrix.target }}
       - name: Package (unix)
         if: runner.os != 'Windows'
         run: |

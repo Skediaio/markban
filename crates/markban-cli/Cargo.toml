@@ -18,6 +18,16 @@ serde_json = { version = "1", features = ["raw_value"] }
 markban-server = { path = "../markban-server" }
 ureq = "3"
 
+# Only with the `viewer` feature: the viewer, with its web bundle compiled in.
+markban-app = { path = "../markban-app", optional = true }
+include_dir = { version = "0.7", optional = true }
+dirs = { version = "6", optional = true }
+
+[features]
+# `markban view`. Needs MARKBAN_VIEWER_DIST: the directory `dx build -p markban-app --release --web`
+# wrote to target/dx/markban-app/release/web/public.
+viewer = ["dep:markban-app", "dep:include_dir", "dep:dirs"]
+
 [dev-dependencies]
 assert_cmd = "2"
 tempfile = "3"

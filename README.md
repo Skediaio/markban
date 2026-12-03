@@ -44,7 +44,12 @@ agent skill (`~/.claude/skills/markban/SKILL.md` and `~/.config/opencode/skills/
 Install the markban CLI and its agent skill: on macOS or Linux run `curl -fsSL https://raw.githubusercontent.com/Skediaio/markban/main/install.sh | sh`, on Windows run `irm https://raw.githubusercontent.com/Skediaio/markban/main/install.ps1 | iex` in PowerShell. Then run `markban --version` and tell me the result. Restart yourself afterwards if the markban skill is not loaded yet.
 ```
 
-From source instead: `cargo install --git https://github.com/Skediaio/markban markban-cli --locked`.
+From source instead: `cargo install --git https://github.com/Skediaio/markban markban-cli --locked` (this build has
+no viewer; see `docs/releasing.md`).
+
+**See the board.** In a repository with a board, `markban view` opens the read-only viewer in your browser on
+`http://127.0.0.1:8080/` (`--port` to change it, `--no-open` to only print the address). It follows the files while
+you edit. It needs a release build of `markban`.
 
 ## Principles
 

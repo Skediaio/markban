@@ -28,12 +28,14 @@
 4. The tag starts `.github/workflows/release.yml`: CLI binaries for four targets and `SKILL.md` on a GitHub
    release whose notes are that version's changelog section. `viewer-image.yml` publishes
    `ghcr.io/skediaio/markban-viewer:X.Y.Z` and `:X.Y`.
+   The CLI jobs embed the viewer: a first job builds the web bundle (`dx build -p markban-app --release --web`)
+   and each target builds `markban-cli --features viewer` with `MARKBAN_VIEWER_DIST` set to that bundle.
 5. Check the release page and that `install.sh` picks up the new version (`markban --version`).
 
 ## What a release ships
 
 | Artifact | Where | Tags |
 |---|---|---|
-| `markban` CLI binaries (Linux musl, macOS arm64 and x86_64, Windows) | GitHub release | `vX.Y.Z`, also `latest` for `install.sh` |
+| `markban` CLI binaries with `markban view` (Linux musl, macOS arm64 and x86_64, Windows) | GitHub release | `vX.Y.Z`, also `latest` for `install.sh` |
 | Agent skill `SKILL.md` | GitHub release | same |
 | Viewer image | `ghcr.io/skediaio/markban-viewer` | `X.Y.Z`, `X.Y`; `latest` and the commit SHA follow `main` |
